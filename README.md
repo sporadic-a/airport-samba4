@@ -227,7 +227,8 @@ Apple's way, with Apple's SMB server swapped out:
   GnuTLS patches and configure answers in `patches/timecapsulesmb/`, the
   data-segment check in `scripts/lib/`, and his research into the quirks of Apple's
   NetBSD 6 kernel. Building on his work saved a lot of headscratching and made
-  this project much easier.
+  this project much easier. While my project builds on their work under the GPL,
+  my project does not make any claims of affiliation with TimeCapsuleSMB.
 - Artem Naluzhnyy: `smb3 directory leases = no`, which stops recursive
   directory listings being silently cut short (TimeCapsuleSMB pull request #297).
 - Blair: the SMB3 signing and encryption algorithm order, measured on these
