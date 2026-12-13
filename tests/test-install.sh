@@ -71,7 +71,8 @@ out="$(run)"; rc=$?
 last="$(grep -v -- '-O exit' "$T/log" | tail -n 1)"   # not the connection cleanup
 if [ $rc -eq 0 ] && grep -q 'sync' "$T/log" && grep -q 'sh /mnt/Flash/rc.local' "$T/log" &&
    grep -q 'check-shares' "$T/log" && ! grep -q 'acRB' "$T/log" &&
-   [ "$(cat "$T/copied/.samba4/VERSION" 2>/dev/null)" = smbd-9.9.9-7 ]; then
+   [ "$(cat "$T/copied/.samba4/VERSION" 2>/dev/null)" = smbd-9.9.9-7 ] &&
+   [ ! -d "$T/copied/.samba4/logs" ]; then   # smbd logging is off unless logs/ exists
     echo "ok   (install starts Samba)"
 else
     echo "FAIL (install starts Samba): exit $rc; last command: $last"

@@ -41,7 +41,7 @@ done
 sleep 1
 
 mkdir -p "$SAMBA_RAM/etc" "$SAMBA_RAM/var" "$SAMBA_RAM/private" \
-    "$SAMBA_BASE/logs" "$SAMBA_BASE/private"
+    "$SAMBA_BASE/private"
 chmod 700 "$SAMBA_RAM/private" "$SAMBA_BASE/private"
 cp "$SAMBA_BASE/private/username.map" "$SAMBA_RAM/private/"
 
@@ -115,10 +115,14 @@ ram_fs() {
     /sbin/mount_tmpfs -s "$2" tmpfs "$1"
 }
 
-# write_conf: [global] plus one share per line of diskd's list.
+# write_conf: [global] plus one share per line of diskd's list. smbd logs
+# only if the logs/ folder exists (off by default: spare the disk).
 write_conf() {
+    log=/dev/null
+    [ -d "$SAMBA_BASE/logs" ] && log="$SAMBA_BASE/logs/log.smbd"
     {
         sed -e "s|@SAMBA_BASE@|$SAMBA_BASE|g" -e "s|@SAMBA_RAM@|$SAMBA_RAM|g" \
+            -e "s|@SMBD_LOG@|$log|g" \
             "$SAMBA_BASE/etc/smb.conf"
         while IFS=';' read -r name path rest; do
             [ -n "$name" ] && [ -n "$path" ] || continue
@@ -177,6 +181,8 @@ echo "$gen" > "$SAMBA_RAM/var/watcher.gen"
     last="$(cat "$SHARES")"
     while sleep 10; do
         [ "$(cat "$SAMBA_RAM/var/watcher.gen" 2>/dev/null)" = "$gen" ] || exit 0
+        set -- $(ls -l /tmp/samba-watcher.log)    # keep the log under 64 KB
+        [ "${5:-0}" -lt 65536 ] || : > /tmp/samba-watcher.log
         stop_apple_smb
         mount_shares
         write_passwd
@@ -188,6 +194,6 @@ echo "$gen" > "$SAMBA_RAM/var/watcher.gen"
             last="$now"
         fi
     done
-) < /dev/null > /tmp/samba-watcher.log 2>&1 &
+) < /dev/null >> /tmp/samba-watcher.log 2>&1 &   # append: emptying works
 echo $! > "$SAMBA_RAM/var/watcher.pid"
 echo "smbd started; shares: $(cat "$SHARES")"

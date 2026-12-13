@@ -38,8 +38,12 @@ Tested on an AirPort Extreme 802.11ac (A1521), firmware 7.7.9.
 | Where | What |
 |---|---|
 | `/mnt/Flash/rc.local` | boot hook (`files/rc.local`); `/etc/rc` sources it |
-| `<disk>/.samba4/` | `bin/smbd`, `VERSION` (the installed build's name), `etc/smb.conf` + `etc/smb-share.conf` templates, `start-samba.sh`, `private/username.map`, `logs/` |
-| `/tmp/airport-samba4-boot.log`, `/tmp/samba-watcher.log` | logs (RAM) |
+| `<disk>/.samba4/` | `bin/smbd`, `VERSION` (the installed build's name), `etc/smb.conf` + `etc/smb-share.conf` templates, `start-samba.sh`, `private/username.map` |
+| `/tmp/airport-samba4-boot.log`, `/tmp/samba-watcher.log` | logs (RAM; the watcher's is kept under 64 KB) |
+
+`smbd` itself does not log, to spare the disk (it may be an SSD). To turn its
+log on, create the folder `<disk>/.samba4/logs/` and restart the AirPort;
+delete the folder to turn it off again.
 
 ## Rebuilding samba4 binary
 

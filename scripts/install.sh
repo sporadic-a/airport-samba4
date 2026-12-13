@@ -66,7 +66,7 @@ on_airport "case \"\$(/sbin/mount)\" in *' on $vol '*) ;; *) /usr/bin/acp rpc di
 
 # Stage the package here, then copy it in one go.
 pkg="$WORK/.samba4"
-mkdir -p "$pkg/bin" "$pkg/etc" "$pkg/private" "$pkg/logs"
+mkdir -p "$pkg/bin" "$pkg/etc" "$pkg/private"
 cp "$SMBD" "$pkg/bin/smbd"
 basename "$SMBD" > "$pkg/VERSION"     # which build is installed
 cp "$PROJECT/files/smb.conf" "$PROJECT/files/smb-share.conf" "$pkg/etc/"
