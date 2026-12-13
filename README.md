@@ -2,7 +2,7 @@
 
 A modern Samba 4 file server for the old Apple AirPort, so that current Macs can use the AirPort's disks again.
 
-This is a build of Samba 4 (the version is in `VERSION`) for the AirPort, with automatic startup scripts. Nothing more than that.
+This is a build of Samba 4 for the AirPort, with automatic startup scripts. Nothing more than that.
 
 It builds on [TimeCapsuleSMB](https://github.com/jamesyc/TimeCapsuleSMB)'s
 NetBSD 7 build system and Samba patches.
