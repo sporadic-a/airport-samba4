@@ -1,0 +1,25 @@
+# The source archives the build needs, with their SHA-256. scripts/setup.sh
+# fetches them into downloads/ (which git ignores: they are other projects'
+# releases) and accepts a file only if it matches. Each value was recorded
+# after checking the archive against its project's signature or published
+# checksum. Check by hand with:  cd downloads && sha256sum -c ../SOURCES
+
+# NetBSD 7.2 (the cross toolchain and sysroot, as TimeCapsuleSMB):
+# https://archive.netbsd.org/pub/NetBSD-archive/NetBSD-7.2/source/sets/
+# (matched NetBSD's published SHA512 file)
+8cb3af2278debf19d44ab69db65161367a7f462205c093dabcb219f4852d3829  netbsd-7.2/src.tgz
+dd980dd1dfce2de0746da47011b43efbd909db02b4647be8321fec4972ed3736  netbsd-7.2/gnusrc.tgz
+db8f7d112686348f7c46ead6104575a8dedabd484c772e1cd6706787b8ad9f20  netbsd-7.2/sharesrc.tgz
+9fa37c947f35be6f71517b6ae2a7bd310b1d7fe79cfe8f8803c29ce29d67eb9a  netbsd-7.2/syssrc.tgz
+
+# Samba 4.25.1: https://download.samba.org/pub/samba/stable/ (GPG, samba-pubkey.asc)
+7f367545bca69aa96897628f82f0f04d4b66b3bcb36cb978b9bb952c4b4c428d  samba/samba-4.25.1.tar.gz
+
+# Dependencies, at the versions TimeCapsuleSMB pins (GPG-verified; the SHA-256
+# values also equal its build/env.sh pins): GMP 6.3.0, nettle 3.10.1 and
+# libtasn1 4.20.0 (GNU keyring), GnuTLS 3.8.5 (key
+# 5D46CB0F763405A7053556F47A75A648B3F9220C, keys.openpgp.org).
+a3c2b80201b89e68616f4ad30bc66aee4927c3ce50e33929ca819d5c43538898  deps/gmp-6.3.0.tar.xz
+b0fcdd7fc0cdea6e80dcf1dd85ba794af0d5b4a57e26397eee3bc193272d9132  deps/nettle-3.10.1.tar.gz
+92e0e3bd4c02d4aeee76036b2ddd83f0c732ba4cda5cb71d583272b23587a76c  deps/libtasn1-4.20.0.tar.gz
+66269a2cfe0e1c2dabec87bdbbd8ab656f396edd9a40dd006978e003cfa52bfc  deps/gnutls-3.8.5.tar.xz

@@ -1,0 +1,61 @@
+# airport-samba4 boot hook, installed as /mnt/Flash/rc.local by
+# scripts/install.sh (which fills in the disk holding .samba4). /etc/rc.local
+# links here and /etc/rc sources it with ".", so it must not exit or block the
+# boot: all the work runs in a background subshell, logged to
+# /tmp/airport-samba4-boot.log.
+#
+# At boot: wait until Apple's diskd has listed its shares (File Sharing must
+# be on in AirPort Utility), have diskd mount the disk holding .samba4,
+# then run <disk>/.samba4/start-samba.sh, which serves diskd's
+# shares with our smbd in place of Apple's wcifsfs.
+# Uses only the AirPort's commands (no grep, head, tr).
+(
+# with_timeout SECONDS COMMAND...: run COMMAND, killing it after SECONDS
+# (the AirPort has no timeout(1)); returns its status, or 124 if killed.
+# The AirPort's sh makes "wait PID" return 0 whatever the job's status, so
+# the status goes through a file. The watchdog kills COMMAND itself (an
+# external program, a child of the subshell, which then records 143), and its
+# output goes nowhere, or a $(...) around this would wait for its sleep.
+with_timeout() {
+    wt_s="$1"; shift
+    wt_n=$((${wt_n:-0} + 1)); wt_f="/tmp/with_timeout.$$.$wt_n"
+    rm -f "$wt_f"
+    ( "$@"; echo $? > "$wt_f" ) &
+    wt_cmd=$!
+    ( sleep "$wt_s"
+      for p in $(ps -ax -o pid= -o ppid= | sed -n "s/^ *\([0-9][0-9]*\)  *$wt_cmd\$/\1/p"); do
+          kill "$p"
+      done ) >/dev/null 2>&1 </dev/null &
+    wt_dog=$!
+    # Reap both quietly: the AirPort's sh reports killed jobs on stderr.
+    { wait "$wt_cmd"; kill "$wt_dog"; wait "$wt_dog"; } 2>/dev/null
+    wt_rc=124; [ -s "$wt_f" ] && wt_rc="$(cat "$wt_f")"
+    rm -f "$wt_f"
+    [ "$wt_rc" -eq 143 ] && wt_rc=124   # killed by the watchdog
+    return "$wt_rc"
+}
+
+    disk=@DISK@
+    vol=/Volumes/$disk
+    echo "airport-samba4 boot hook: $(date)"
+
+    n=0
+    until [ -s /etc/cifs/cs_cfg.txt ]; do
+        n=$((n + 1))
+        if [ $n -gt 90 ]; then
+            echo "diskd listed no shares after 3 minutes; is File Sharing on? Samba not started"
+            exit 1
+        fi
+        sleep 2
+    done
+    echo "diskd's shares: $(cat /etc/cifs/cs_cfg.txt)"
+
+    # Have diskd mount it (as Apple's file servers do), so diskd stays its owner.
+    case "$(/sbin/mount)" in
+        *" on $vol "*) ;;
+        *) with_timeout 20 /usr/bin/acp rpc diskd.useVolume "path:s:$vol" >/dev/null 2>&1
+           case "$(/sbin/mount)" in *" on $vol "*) ;; *) echo "diskd did not mount $vol"; exit 1 ;; esac ;;
+    esac
+
+    "$vol/.samba4/start-samba.sh"
+) > /tmp/airport-samba4-boot.log 2>&1 &
