@@ -1,23 +1,24 @@
 # airport-samba4
 
-A modern Samba 4 file server for the old Apple AirPort, so that current Macs can use the AirPort's disks again.
+A modern Samba 4 file server for the obsolete Apple AirPort, so that current Macs can use the AirPort's disks again.
 
 This is a build of Samba 4 for the AirPort, with automatic startup scripts. Nothing more than that.
 
-It builds on [TimeCapsuleSMB](https://github.com/jamesyc/TimeCapsuleSMB)'s
-NetBSD 7 build system and Samba patches.
+It builds on research performed by the [TimeCapsuleSMB](https://github.com/jamesyc/TimeCapsuleSMB) group for information about a
+NetBSD 7 build system and their Samba patches.
 
-Tested on an AirPort Extreme 802.11ac (A1521) running firmware 7.7.9.
+Tested on an AirPort Extreme 802.11ac (A1521), firmware 7.7.9.
 
 ## Installation
 
-You need:
+#### You need:
 
 - an Apple AirPort, that you know the device password for
 - [airport-acp](https://github.com/sporadic-a/airport-acp) to enable SSH on the AirPort (other tools can also do this)
 - **a USB disk attached to it, formatted as Mac OS Extended (Journaled) with
   a GUID partition map** (Disk Utility on a Mac can format it).
 
+#### Steps:
 1. Turn on SSH on the AirPort with
    [airport-acp](https://github.com/sporadic-a/airport-acp)'s `enable_ssh.py`
    (or another tool). This reboots the AirPort.
@@ -40,7 +41,7 @@ You need:
 | `<disk>/.samba4/` | `bin/smbd`, `VERSION` (the installed build's name), `etc/smb.conf` + `etc/smb-share.conf` templates, `start-samba.sh`, `private/username.map`, `logs/` |
 | `/tmp/airport-samba4-boot.log`, `/tmp/samba-watcher.log` | logs (RAM) |
 
-## Rebuilding samba4
+## Rebuilding samba4 binary
 
 Samba's cross build runs some of its tools with the build machine's compiler
 against the target's headers, so the build runs in a
