@@ -1,0 +1,73 @@
+diff --git a/lib/dbwrap/dbwrap_tdb.c b/lib/dbwrap/dbwrap_tdb.c
+--- a/lib/dbwrap/dbwrap_tdb.c
++++ b/lib/dbwrap/dbwrap_tdb.c
+@@ -1017,3 +1017,12 @@ struct db_context *db_open_tdb(TALLOC_CTX *mem_ctx,
+ 	TALLOC_FREE(result);
+ 	return NULL;
+ }
++
++void db_tdb_set_max_dead(struct db_context *db, int max_dead)
++{
++	struct db_tdb_ctx *db_ctx =
++		talloc_get_type_abort(db->private_data, struct db_tdb_ctx);
++
++	/* Tune TDB's per-hash-chain dead-record cache after open. */
++	tdb_set_max_dead(db_ctx->wtdb->tdb, max_dead);
++}
+diff --git a/lib/dbwrap/dbwrap_tdb.h b/lib/dbwrap/dbwrap_tdb.h
+--- a/lib/dbwrap/dbwrap_tdb.h
++++ b/lib/dbwrap/dbwrap_tdb.h
+@@ -30,6 +30,7 @@ struct db_context *db_open_tdb(TALLOC_CTX *mem_ctx,
+ 			       int open_flags, mode_t mode,
+ 			       enum dbwrap_lock_order lock_order,
+ 			       uint64_t dbwrap_flags);
++void db_tdb_set_max_dead(struct db_context *db, int max_dead);
+ 
+ 
+ #endif /* __DBWRAP_TDB_H__ */
+diff --git a/source3/lib/dbwrap/dbwrap_open.c b/source3/lib/dbwrap/dbwrap_open.c
+--- a/source3/lib/dbwrap/dbwrap_open.c
++++ b/source3/lib/dbwrap/dbwrap_open.c
+@@ -70,6 +70,7 @@ struct db_context *db_open_ex(TALLOC_CTX *mem_ctx,
+ {
+ 	struct db_context *result = NULL;
+ 	const char *base;
++	int max_dead;
+ 	struct loadparm_context *lp_ctx = NULL;
+ 	bool persistent = (tdb_flags & TDB_CLEAR_IF_FIRST) == 0;
+ 
+@@ -222,6 +223,23 @@ struct db_context *db_open_ex(TALLOC_CTX *mem_ctx,
+ 		}
+ 	}
+ 
++	/*
++	 * TDB_VOLATILE defaults to retaining dead records per hash chain.
++	 * Small volatile lock directories may prefer immediate freelist
++	 * reuse: "dbwrap_tdb_max_dead:NAME" (or ":*") sets TDB's max-dead
++	 * value for the local TDBs opened here, not clustered ones.
++	 * Persistent TDBs already use 0, so only a positive value changes
++	 * them.
++	 */
++	max_dead = lp_parm_int(GLOBAL_SECTION_SNUM,
++			       "dbwrap_tdb_max_dead",
++			       "*",
++			       -1);
++	max_dead = lp_parm_int(GLOBAL_SECTION_SNUM,
++			       "dbwrap_tdb_max_dead",
++			       base,
++			       max_dead);
++
+ 	lp_ctx = loadparm_init_s3(mem_ctx, loadparm_s3_helpers());
+ 
+ 	if (hash_size == 0) {
+@@ -238,6 +256,10 @@ struct db_context *db_open_ex(TALLOC_CTX *mem_ctx,
+ 				   lock_order,
+ 				   dbwrap_flags);
+ 	talloc_unlink(mem_ctx, lp_ctx);
++
++	if (result != NULL && max_dead >= 0) {
++		db_tdb_set_max_dead(result, max_dead);
++	}
+ 	return result;
+ }
+ 

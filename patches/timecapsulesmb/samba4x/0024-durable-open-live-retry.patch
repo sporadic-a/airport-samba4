@@ -1,0 +1,160 @@
+diff --git a/source3/smbd/open.c b/source3/smbd/open.c
+--- a/source3/smbd/open.c
++++ b/source3/smbd/open.c
+@@ -3042,7 +3042,7 @@ static void poll_open_setup_watcher_fn(struct share_mode_lock *lck,
+ /**
+  * Reschedule an open for 1 second from now, if not timed out.
+  **/
+-static bool setup_poll_open(
++bool setup_poll_open(
+ 	struct smb_request *req,
+ 	const struct file_id *id,
+ 	struct timeval max_timeout,
+diff --git a/source3/smbd/proto.h b/source3/smbd/proto.h
+--- a/source3/smbd/proto.h
++++ b/source3/smbd/proto.h
+@@ -665,6 +665,8 @@ NTSTATUS send_break_message(struct messaging_context *msg_ctx,
+ 			    uint16_t break_to);
+ struct deferred_open_record;
+ bool is_deferred_open_async(const struct deferred_open_record *rec);
++bool setup_poll_open(struct smb_request *req, const struct file_id *id,
++		     struct timeval max_timeout, struct timeval interval);
+ bool defer_smb1_sharing_violation(struct smb_request *req);
+ NTSTATUS create_directory(connection_struct *conn,
+ 			  struct smb_request *req,
+diff --git a/source3/smbd/scavenger.c b/source3/smbd/scavenger.c
+--- a/source3/smbd/scavenger.c
++++ b/source3/smbd/scavenger.c
+@@ -836,7 +836,12 @@ static void scavenger_add_timer(struct smbd_scavenger_state *state,
+ 	if (global != NULL) {
+ 		if (!global->persistent) {
+ 			if (!server_id_is_disconnected(&global->server_id)) {
+-				DBG_ERR("Open [0x%"PRIx64"] fileid [%s] is "
++				/*
++				 * A reconnect can take the open over before
++				 * this message arrives; it is live again, with
++				 * nothing to expire.
++				 */
++				DBG_NOTICE("Open [0x%"PRIx64"] fileid [%s] is "
+ 					"not marked disconnected\n",
+ 					msg->open_persistent_id,
+ 					file_id_str_buf(msg->file_id, &idbuf));
+diff --git a/source3/smbd/smb2_create.c b/source3/smbd/smb2_create.c
+--- a/source3/smbd/smb2_create.c
++++ b/source3/smbd/smb2_create.c
+@@ -702,6 +702,7 @@ struct smbd_smb2_create_state {
+ 	bool update_open;
+ 	bool durable_requested;
+ 	uint32_t durable_timeout_msec;
++	uint32_t durable_v2_granted_msec;
+ 	bool do_durable_reconnect;
+ 	uint64_t persistent_id;
+ 	bool persistent_requested;
+@@ -1130,6 +1131,32 @@ static struct tevent_req *smbd_smb2_create_send(TALLOC_CTX *mem_ctx,
+ 					       lease_key,
+ 					       now,
+ 					       &state->op);
++		if (NT_STATUS_EQUAL(status, NT_STATUS_FILE_NOT_AVAILABLE)) {
++			/*
++			 * The old smbd still holds this open: macOS reconnects
++			 * before the old smbd has finished tearing down the lost
++			 * connection, which can take over a minute on a slow disk. Defer
++			 * the create and retry every 150 ms until 90 s after it
++			 * arrived. Sleeping here instead would stop this smbd
++			 * reading its socket; its TCP window then closes, and
++			 * macOS answers that with short WRITEs (0072). Once the
++			 * 90 s run out, answer as upstream and MS-SMB2
++			 * 3.3.5.9.12 do for an open still attached to a session.
++			 */
++			if (!state->open_was_deferred) {
++				DBG_NOTICE("TIMECAPSULE_DURABLE_OPEN_LIVE_RETRY: "
++					   "%s is still attached to a live "
++					   "smbd; deferring for up to 90s\n",
++					   state->fname);
++			}
++			TALLOC_FREE(state->open_rec); /* the previous try's */
++			if (setup_poll_open(smb1req, NULL,
++					    tevent_timeval_set(90, 0),
++					    tevent_timeval_set(0, 150000))) {
++				return req;
++			}
++			status = NT_STATUS_OBJECT_NAME_NOT_FOUND;
++		}
+ 		if (tevent_req_nterror(req, status)) {
+ 			DBG_NOTICE("smb2srv_open_recreate failed: %s\n",
+ 				   nt_errstr(status));
+@@ -1508,6 +1535,16 @@ static void smbd_smb2_cc_before_exec_dhc2q(struct tevent_req *req)
+ 		 */
+ 		state->durable_timeout_msec = (60*1000);
+ 	}
++	/*
++	 * Grant that timeout: macOS refuses Time Machine's reconnect
++	 * timeout setting with E2BIG unless the reply carries exactly the
++	 * value it asked for, and never uses the grant to decide a
++	 * reconnect. Keep the handle 300 s whatever was granted: slow HFS
++	 * teardown releases handles one by one, and the earlier ones must
++	 * outlive the client's wait for later durable reopens.
++	 */
++	state->durable_v2_granted_msec = state->durable_timeout_msec;
++	state->durable_timeout_msec = 300 * 1000;
+ 
+ 	if ((durable_v2_flags & SMB2_DHANDLE_FLAG_PERSISTENT) &&
+ 	    (server_caps & SMB2_CAP_PERSISTENT_HANDLES) &&
+@@ -2020,7 +2057,7 @@ static void smbd_smb2_create_after_exec(struct tevent_req *req)
+ 			durable_v2_response_flags = SMB2_DHANDLE_FLAG_PERSISTENT;
+ 		}
+ 
+-		SIVAL(p, 0, state->op->global->durable_timeout_msec);
++		SIVAL(p, 0, state->durable_v2_granted_msec);
+ 		SIVAL(p, 4, durable_v2_response_flags);
+ 
+ 		status = smb2_create_blob_add(state->out_context_blobs,
+diff --git a/source3/smbd/smbXsrv_open.c b/source3/smbd/smbXsrv_open.c
+--- a/source3/smbd/smbXsrv_open.c
++++ b/source3/smbd/smbXsrv_open.c
+@@ -1294,10 +1294,20 @@ static void smb2srv_open_recreate_fn(
+ 	TDB_DATA key = dbwrap_record_get_key(rec);
+ 	struct smbXsrv_open_global *global = NULL;
+ 	struct GUID_txt_buf buf1, buf2;
++	bool live;
+ 
+ 	state->status = smbXsrv_open_global_verify_record(
+ 		key, oldval, state->op, &state->op->global);
+-	if (!NT_STATUS_EQUAL(state->status, NT_STATUS_REMOTE_DISCONNECT)) {
++	/*
++	 * Time Machine can reconnect quickly enough that the new SMB2
++	 * durable-open recreate reaches this path before the old smbd has
++	 * marked the open record disconnected. Check that live record like a
++	 * disconnected one, then report only the same durable open as
++	 * transiently busy below; never hand out a second live handle.
++	 */
++	live = NT_STATUS_EQUAL(state->status, NT_STATUS_OBJECTID_EXISTS);
++	if (!live &&
++	    !NT_STATUS_EQUAL(state->status, NT_STATUS_REMOTE_DISCONNECT)) {
+ 		DBG_WARNING("smbXsrv_open_global_verify_record for %s "
+ 			    "failed: %s\n",
+ 			    tdb_data_dbg(key),
+@@ -1349,6 +1359,23 @@ static void smb2srv_open_recreate_fn(
+ 		goto not_found;
+ 	}
+ 
++	if (live) {
++		/*
++		 * Waiting helps only while another smbd tears the open down; an
++		 * open this smbd holds gets OBJECT_NAME_NOT_FOUND at once.
++		 */
++		if (server_id_equal(&global->server_id, &state->me)) {
++			goto not_found;
++		}
++		/*
++		 * NT_STATUS_FILE_NOT_AVAILABLE is only the caller's "still
++		 * busy, retry" signal; the client never sees it (see
++		 * smbd_smb2_create_send).
++		 */
++		state->status = NT_STATUS_FILE_NOT_AVAILABLE;
++		return;
++	}
++
+ 	global->open_volatile_id = state->op->local_id;
+ 	global->server_id = state->me;
+ 	global->session_global_id = state->session->global->session_global_id;

@@ -1,0 +1,318 @@
+diff --git a/source3/modules/util_reparse.c b/source3/modules/util_reparse.c
+--- a/source3/modules/util_reparse.c
++++ b/source3/modules/util_reparse.c
+@@ -187,6 +187,28 @@ static NTSTATUS fsctl_get_reparse_point_lnk(struct files_struct *fsp,
+ 		return status;
+ 	}
+ 
++	if (!fsp->fsp_flags.posix_open &&
++	    tc_native_links_enabled(fsp->conn)) {
++		/*
++		 * Non-POSIX clients (macOS and Windows) read the target in
++		 * their own namespace: names mapped as catia maps them (a
++		 * native "a:b" is "a<U+F022>b"; macOS maps them back with
++		 * UTF_SFM_CONVERSIONS, Windows would take ':' for a stream),
++		 * and '\\' separators they convert back themselves. Map the
++		 * names first: catia maps a literal '\\' in a name to U+F026.
++		 */
++		status = tc_native_links_map_target(
++			fsp->conn,
++			reparse,
++			&reparse->parsed.lnk.substitute_name,
++			vfs_translate_to_windows);
++		if (!NT_STATUS_IS_OK(status)) {
++			TALLOC_FREE(reparse);
++			return status;
++		}
++		string_replace(reparse->parsed.lnk.substitute_name, '/', '\\');
++	}
++
+ 	status = fsctl_get_reparse_point_int(
+ 		fsp, reparse, mem_ctx, _out_data, max_out_len, _out_len);
+ 	TALLOC_FREE(reparse);
+@@ -290,6 +312,10 @@ NTSTATUS fsctl_get_reparse_tag(struct files_struct *fsp,
+ 	uint32_t out_len;
+ 	NTSTATUS status;
+ 
++	if (tc_native_links_reparse_tag(fsp, _reparse_tag)) {
++		return NT_STATUS_OK;
++	}
++
+ 	status = fsctl_get_reparse_point(fsp,
+ 					 talloc_tos(),
+ 					 _reparse_tag,
+diff --git a/source3/modules/vfs_fruit.c b/source3/modules/vfs_fruit.c
+--- a/source3/modules/vfs_fruit.c
++++ b/source3/modules/vfs_fruit.c
+@@ -929,6 +929,8 @@ static NTSTATUS check_aapl(vfs_handle_struct *handle,
+ 				      blob);
+ 	if (NT_STATUS_IS_OK(status)) {
+ 		global_fruit_config.nego_aapl = true;
++		/* macOS resolves symlinks client side; see tc_native_links.c */
++		handle->conn->sconn->client_resolves_symlinks = true;
+ 	}
+ 
+ 	return status;
+diff --git a/source3/smbd/dir.c b/source3/smbd/dir.c
+--- a/source3/smbd/dir.c
++++ b/source3/smbd/dir.c
+@@ -646,9 +646,12 @@ bool smbd_dirptr_get_entry(TALLOC_CTX *ctx,
+ 			goto done;
+ 		}
+ 
+-		if (posix) {
++		if (posix || tc_native_links_enabled(conn)) {
+ 			/*
+-			 * Posix always wants to see symlinks.
++			 * Posix always wants to see symlinks. With Time
++			 * Capsule native links every client sees them too,
++			 * as symlink reparse points, including dangling ones,
++			 * so they can be listed and removed like on AFP.
+ 			 */
+ 			goto done;
+ 		}
+diff --git a/source3/smbd/dosmode.c b/source3/smbd/dosmode.c
+--- a/source3/smbd/dosmode.c
++++ b/source3/smbd/dosmode.c
+@@ -762,6 +762,8 @@ uint32_t fdos_mode(struct files_struct *fsp)
+ 					     fsp);
+ 	}
+ 
++	result = tc_native_links_dos_mode(fsp, result);
++
+ 	fsp->fsp_name->st.cached_dos_attributes = dos_mode_post(result, fsp, __func__);
+ 	return fsp->fsp_name->st.cached_dos_attributes;
+ }
+diff --git a/source3/smbd/filename.c b/source3/smbd/filename.c
+--- a/source3/smbd/filename.c
++++ b/source3/smbd/filename.c
+@@ -43,6 +43,13 @@ uint32_t ucf_flags_from_smb_request(struct smb_request *req)
+ 	if (req->posix_pathnames) {
+ 		ucf_flags |= (UCF_POSIX_PATHNAMES|UCF_LCOMP_LNK_OK);
+ 	}
++	if (tc_client_resolves_links(req->conn)) {
++		/*
++		 * A terminal symlink is the object for macOS, even when a
++		 * rename open omits FILE_OPEN_REPARSE_POINT.
++		 */
++		ucf_flags |= UCF_LCOMP_LNK_OK;
++	}
+ 	if (req->flags2 & FLAGS2_DFS_PATHNAMES) {
+ 		ucf_flags |= UCF_DFS_PATHNAME;
+ 	}
+@@ -1156,6 +1163,24 @@ next:
+ 	 * resolve all symlinks locally.
+ 	 */
+ 
++	if (tc_native_links_enabled(conn)) {
++		/*
++		 * Time Capsule native links (patch 0045): the target is joined
++		 * with the client's path and resolved again as a client name,
++		 * so map its native names to theirs first. Unmapped, a ':' in
++		 * the target would split off a stream name, and catia maps
++		 * the names back to the disk's on the way down.
++		 */
++		status = tc_native_links_map_target(conn,
++						    symlink_err,
++						    &lnk->substitute_name,
++						    vfs_translate_to_windows);
++		if (!NT_STATUS_IS_OK(status)) {
++			TALLOC_FREE(symlink_err);
++			return status;
++		}
++	}
++
+ 	ret = symlink_target_path(mem_ctx,
+ 				  name_in,
+ 				  lnk->unparsed_path_length,
+diff --git a/source3/smbd/files.c b/source3/smbd/files.c
+--- a/source3/smbd/files.c
++++ b/source3/smbd/files.c
+@@ -882,7 +882,13 @@ NTSTATUS read_symlink_reparse(TALLOC_CTX *mem_ctx,
+ 		goto fail;
+ 	}
+ 
+-	if (lnk->substitute_name[0] == '/') {
++	/*
++	 * Time Capsule native links keep absolute targets verbatim, as
++	 * Apple's AFP server shows them. Following them on the server still
++	 * works: safe_symlink_target_path() resolves absolute in-share paths.
++	 */
++	if (lnk->substitute_name[0] == '/' &&
++	    !tc_native_links_enabled(dirfsp->conn)) {
+ 		size_t len = fsp_fullbasepath(dirfsp, NULL, 0);
+ 		char subdir_path[len + 1];
+ 		char *abs_target_canon = NULL;
+diff --git a/source3/smbd/globals.h b/source3/smbd/globals.h
+--- a/source3/smbd/globals.h
++++ b/source3/smbd/globals.h
+@@ -823,6 +823,13 @@ struct smbd_server_connection {
+ 
+ 	struct notify_mid_map *notify_mid_maps;
+ 
++	/*
++	 * Set by vfs_fruit once the client negotiates AAPL. macOS resolves
++	 * symlinks itself, so the Time Capsule native-link support never
++	 * follows a terminal link on its behalf (see tc_native_links.c).
++	 */
++	bool client_resolves_symlinks;
++
+ 	struct pthreadpool_tevent *pool;
+ 
+ 	struct smbXsrv_client *client;
+diff --git a/source3/smbd/open.c b/source3/smbd/open.c
+--- a/source3/smbd/open.c
++++ b/source3/smbd/open.c
+@@ -1158,6 +1158,20 @@ static NTSTATUS open_file(
+ 		open_fd = true;
+ 	}
+ 
++	if (open_fd && !creating && !(how.flags & O_TRUNC) && file_existed &&
++	    S_ISLNK(smb_fname->st.st_ex_mode) &&
++	    tc_native_links_enabled(conn)) {
++		/*
++		 * A native link reached as the object itself (macOS, or
++		 * FILE_OPEN_REPARSE_POINT) has no data of its own (0060 serves
++		 * AAPL readers an XSym view of it) and cannot be opened with
++		 * O_NOFOLLOW. macOS asks for FILE_READ_DATA when it
++		 * reads the reparse point; give it the same fd-less handle a
++		 * stat open gets. can_read stays false below.
++		 */
++		open_fd = false;
++	}
++
+ 	if (open_fd) {
+ 		int ret;
+ 
+@@ -6485,6 +6499,14 @@ static NTSTATUS create_file_unixpath(connection_struct *conn,
+ 		case S_IFDIR:
+ 			break;
+ 		case S_IFLNK:
++			if (tc_client_resolves_links(conn)) {
++				/*
++				 * macOS opens its links as such without
++				 * FILE_OPEN_REPARSE_POINT (see
++				 * tc_native_links.c).
++				 */
++				break;
++			}
+ 			/*
+ 			 * We should never get this far with a symlink
+ 			 * "as such". Report as not existing.
+@@ -6793,6 +6815,19 @@ static NTSTATUS create_file_unixpath(connection_struct *conn,
+ 		}
+ 	}
+ 
++	if ((create_options & FILE_DIRECTORY_FILE) &&
++	    VALID_STAT(smb_fname->st) &&
++	    S_ISLNK(smb_fname->st.st_ex_mode) &&
++	    tc_native_links_enabled(conn)) {
++		/*
++		 * A native link opened as itself (FILE_OPEN_REPARSE_POINT) is
++		 * never a directory, even when Windows sees a directory
++		 * target's FILE_ATTRIBUTE_DIRECTORY on it: RemoveDirectoryW on
++		 * a directory symlink removes the link, never the target.
++		 */
++		create_options &= ~FILE_DIRECTORY_FILE;
++	}
++
+ 	/*
+ 	 * If it's a request for a directory open, deal with it separately.
+ 	 */
+diff --git a/source3/smbd/proto.h b/source3/smbd/proto.h
+--- a/source3/smbd/proto.h
++++ b/source3/smbd/proto.h
+@@ -1242,4 +1242,6 @@ NTSTATUS delay_for_handle_lease_break_recv(struct tevent_req *req,
+ 					   TALLOC_CTX *mem_ctx,
+ 					   struct share_mode_lock **lck);
+ 
++#include "smbd/tc_native_links.h"
++
+ #endif /* _SMBD_PROTO_H_ */
+diff --git a/source3/smbd/smb2_create.c b/source3/smbd/smb2_create.c
+--- a/source3/smbd/smb2_create.c
++++ b/source3/smbd/smb2_create.c
+@@ -1407,7 +1407,9 @@ static struct tevent_req *smbd_smb2_create_send(TALLOC_CTX *mem_ctx,
+ 
+ 		mode_t mode = state->result->fsp_name->st.st_ex_mode;
+ 
+-		if (!(S_ISREG(mode) || S_ISDIR(mode))) {
++		if (!(S_ISREG(mode) || S_ISDIR(mode) ||
++		      (S_ISLNK(mode) &&
++		       tc_client_resolves_links(state->result->conn)))) {
+ 			/*
+ 			 * Only open files and dirs without
+ 			 * FILE_OPEN_REPARSE_POINT
+@@ -1875,7 +1877,8 @@ static void smbd_smb2_create_after_exec(struct tevent_req *req)
+ 	state->out_file_attributes = fdos_mode(state->result);
+ 
+ 	if ((state->out_file_attributes & FILE_ATTRIBUTE_REPARSE_POINT) &&
+-	    (!(state->in_create_options & FILE_OPEN_REPARSE_POINT)))
++	    (!(state->in_create_options & FILE_OPEN_REPARSE_POINT)) &&
++	    !tc_client_resolves_links(conn))
+ 	{
+ 
+ 		uint32_t tag;
+diff --git a/source3/smbd/smb2_trans2.c b/source3/smbd/smb2_trans2.c
+--- a/source3/smbd/smb2_trans2.c
++++ b/source3/smbd/smb2_trans2.c
+@@ -1517,11 +1517,14 @@ static NTSTATUS smbd_marshall_dir_entry(TALLOC_CTX *ctx,
+ 		SIVAL(p,0,mode); p += 4;
+ 		q = p; p += 4; /* q is placeholder for name length */
+ 		if (readdir_attr_data &&
+-		    readdir_attr_data->type == RDATTR_AAPL) {
++		    readdir_attr_data->type == RDATTR_AAPL &&
++		    !(mode & FILE_ATTRIBUTE_REPARSE_POINT)) {
+ 			/*
+ 			 * OS X specific SMB2 extension negotiated via
+ 			 * AAPL create context: return max_access in
+-			 * ea_size field.
++			 * ea_size field. The macOS client reads the
++			 * reparse tag from this field instead when the
++			 * entry is a reparse point, as with any server.
+ 			 */
+ 			ea_size = readdir_attr_data->attr_data.aapl.max_access;
+ 		} else {
+diff --git a/source3/smbd/vfs.c b/source3/smbd/vfs.c
+--- a/source3/smbd/vfs.c
++++ b/source3/smbd/vfs.c
+@@ -943,6 +943,12 @@ int vfs_stat(struct connection_struct *conn,
+ 	if (smb_fname->flags & SMB_FILENAME_POSIX_PATH) {
+ 		return SMB_VFS_LSTAT(conn, smb_fname);
+ 	}
++	if (VALID_STAT(smb_fname->st) &&
++	    S_ISLNK(smb_fname->st.st_ex_mode) &&
++	    tc_native_links_enabled(conn)) {
++		/* A native link handle refreshes the link, not its target. */
++		return SMB_VFS_LSTAT(conn, smb_fname);
++	}
+ 	return SMB_VFS_STAT(conn, smb_fname);
+ }
+ 
+@@ -984,7 +990,14 @@ NTSTATUS vfs_stat_fsp(files_struct *fsp)
+ 	}
+ 
+ 	if (fsp_get_pathref_fd(fsp) == -1) {
+-		if (fsp->fsp_flags.posix_open) {
++		if (fsp->fsp_flags.posix_open ||
++		    (S_ISLNK(saved_stat.st_ex_mode) &&
++		     tc_native_links_enabled(fsp->conn))) {
++			/*
++			 * A native link opened as the object itself must
++			 * keep describing the link, never its target, so that
++			 * delete-on-close and rename still match its file id.
++			 */
+ 			ret = SMB_VFS_LSTAT(fsp->conn, fsp->fsp_name);
+ 		} else {
+ 			ret = SMB_VFS_STAT(fsp->conn, fsp->fsp_name);
+diff --git a/source3/wscript_build b/source3/wscript_build
+--- a/source3/wscript_build
++++ b/source3/wscript_build
+@@ -686,6 +686,7 @@ bld.SAMBA3_LIBRARY('smbd_base',
+                           smbd/filename.c
+                           smbd/open.c
+                           smbd/close.c
++                          smbd/tc_native_links.c
+                           smbd/blocking.c
+                           smbd/sec_ctx.c
+                           smbd/srvstr.c
