@@ -14,23 +14,30 @@ The key is a hash of everything that goes into the build image, so VM 1
 runs again only when one of those changes. On Apple Silicon, VM 1 takes
 about 20 minutes and makes an image of about 900 MB; VM 2 takes about 5.
 
-The two scripts here run them:
+The scripts here run them:
 
 - `fetch-image.sh` fetches NetBSD's official image for the computer's CPU,
   once, checked against a pinned SHA-512;
-- `run-vm-job.sh` runs one job in a throwaway VM.
+- `start-netbsd.sh`, `run-in-netbsd.sh` and `stop-netbsd.sh` start a
+  throwaway NetBSD VM, run commands in it, and stop it.
 
-## `run-vm-job.sh`
+## Starting, running in and stopping a VM
 
 ```
-vm/run-vm-job.sh [--scratch GB] [--save-disk FILE] IMAGE INDIR OUTDIR
+vm/start-netbsd.sh [--scratch GB] IMAGE INDIR    boot it; copy INDIR in
+vm/run-in-netbsd.sh COMMAND...                   run one command in it
+vm/stop-netbsd.sh [--save-disk FILE] OUTDIR      bring $OUT back; stop it
 ```
 
-This boots a fresh copy of IMAGE: NetBSD's own official image, unchanged
-(`arm64.img` on ARM, the amd64 live image on PCs and GitHub), or a build
-image. The image is for the computer's CPU, so it always runs at full speed.
-It runs `INDIR/run.sh` as root, copies back what that script wrote, and
-powers the VM off. The image itself never changes.
+`start-netbsd.sh` boots a fresh copy of IMAGE in the background: NetBSD's own
+official image, unchanged (`arm64.img` on ARM, the amd64 live image on PCs
+and GitHub), or a build image. The image is for the computer's CPU, so it
+always runs at full speed, and it never changes itself. The VM keeps running
+while `run-in-netbsd.sh` runs commands in it, each one SSH call, as root, so
+each stage of a build can be its own step (on GitHub, its own step of the
+job). `stop-netbsd.sh` copies back what the commands wrote to `$OUT`, and
+powers the VM off. The running VM's details (its SSH key, disks and console
+log) live in `~/.cache/airport-samba4/vm/` until then.
 
 How it gets in without changing the image:
 
@@ -38,14 +45,14 @@ How it gets in without changing the image:
    amd64, Oracle's on ARM, because those are what each image checks for.
    NetBSD's own start-up script for clouds (`ec2_init`) then asks the usual
    cloud address for an SSH key. `cloud-metadata.py` answers with a key made
-   for this run.
+   for this VM.
 2. **The space.** The virtual disk is bigger than the image. On its first
    boot, NetBSD grows its file system to fill it and restarts once.
-3. **Files in.** `scp` copies `INDIR` into the VM.
-4. **One command.** A single SSH login runs `run.sh` as root. Nothing else is
-   typed into the VM.
-5. **Files out.** `scp` copies back what `run.sh` wrote to `$OUT`, and the VM
-   powers off.
+3. **Files in.** `scp` copies `INDIR` into the VM, as `~/in`.
+4. **Commands.** Each `run-in-netbsd.sh` is one SSH login, running one
+   command as root in `~/in`. Nothing is typed into the VM's console.
+5. **Files out.** `scp` copies back what the commands wrote to `$OUT`, and
+   the VM powers off.
 
 For VM 1, two options:
 
@@ -59,13 +66,14 @@ For VM 1, two options:
 
 ## Tests
 
-- `tests/test-run-vm-job.sh` boots NetBSD, runs a small script and expects
-  `NetBSD` and root back.
+- `tests/test-netbsd-vm.sh` starts NetBSD, runs commands in it (it keeps
+  running between them), and expects `NetBSD`, root and its files back.
 - `tests/test-build-image-in-netbsd.sh` checks the scratch disk and a saved
   disk, in two short boots.
 
 Both VMs have run on macOS with the ARM image (NetBSD 10.2, hardware
-acceleration), giving the released `smbd` byte for byte. The amd64 image is
+acceleration), giving the released `smbd` byte for byte; that was before
+the split into start, run and stop, which has not run in a VM yet. The amd64 image is
 NetBSD 10.2's too, checked against the SHA-512 NetBSD publishes, but has not
 yet been booted in this setup.
 

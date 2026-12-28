@@ -1,18 +1,22 @@
 #!/bin/sh
-# prepare-in-netbsd.sh -- inside NetBSD, as root (VM 1, run by
-# scripts/prepare-build-image.sh): turn this VM's disk into the build image.
+# prepare-in-netbsd.sh STAGE -- inside NetBSD, as root (VM 1, run stage by
+# stage by scripts/prepare-build-image.sh): turn this VM's disk into the
+# build image, which the Samba build boots (VM 2). The stages, in order:
 #
-#   1. install the packages the build uses (scripts/build-packages.txt);
-#   2. build NetBSD 7.2's toolchain and the libraries (build-toolchain.sh,
-#      build-libraries.sh) into ~/airport-samba4-build, where the Samba build
-#      expects them.
+#   scratch-disk          mount the scratch disk, and lay folders of it over
+#                         the ones that fill with throwaway files: NetBSD
+#                         7.2's source, object files, the libraries' source,
+#                         the downloaded archives and packages
+#   packages              install the packages the build uses
+#                         (scripts/build-packages.txt)
+#   toolchain             build NetBSD 7.2's toolchain (build-toolchain.sh)
+#   libraries             build the libraries (build-libraries.sh)
+#   unmount-scratch-disk  take the scratch disk away again, so this disk
+#                         keeps only what was installed
 #
-# Everything thrown away afterwards (NetBSD 7.2's source, object files, the
-# libraries' source, the downloaded archives and packages) goes to the
-# scratch disk, laid over those folders, so this disk keeps only what was
-# installed and the saved image stays small.
-#
-# Logs: $BUILD/logs/. Plain sh: bash is one of the packages it installs.
+# The toolchain and libraries go to ~/airport-samba4-build, where the Samba
+# build expects them. Each stage puts the logs so far in $OUT/logs/.
+# Plain sh: bash is one of the packages it installs.
 set -eu
 
 PROJECT="$(cd "$(dirname "$0")/.." && pwd)"
@@ -28,6 +32,9 @@ PACKAGES="$(sed 's/#.*//' "$PROJECT/scripts/build-packages.txt")"
 [ "$(id -u)" = 0 ] || { echo "error: run this as root" >&2; exit 1; }
 mkdir -p "$BUILD/logs"
 
+# The folders that fill with throwaway files, laid over with scratch folders.
+THROWAWAY="$PROJECT/downloads $BUILD/usr $BUILD/obj $BUILD/src /var/db/pkgin/cache"
+
 # Lay a folder of the scratch disk over DIR (a null mount): what is written
 # there never reaches this disk.
 on_scratch() {  # on_scratch DIR
@@ -35,42 +42,55 @@ on_scratch() {  # on_scratch DIR
     mount -t null "/scratch$1" "$1"
 }
 
-echo "== 1. scratch disk"
-sh "$PROJECT/scripts/mount-scratch-disk.sh" /scratch
-on_scratch "$PROJECT/downloads"
-on_scratch "$BUILD/usr"     # NetBSD 7.2's source (build-toolchain.sh)
-on_scratch "$BUILD/obj"     # its object files
-on_scratch "$BUILD/src"     # the libraries' source (build-libraries.sh)
+stage_scratch_disk() {
+    sh "$PROJECT/scripts/mount-scratch-disk.sh" /scratch
+    for dir in $THROWAWAY; do on_scratch "$dir"; done
+}
 
-echo "== 2. packages"
-# The package tools have no timeout of their own: a server that stops
-# answering would hang the build, so each gets a limit (timeout(1), in
-# NetBSD's base system).
-pkg_fail() { echo "error: $1 failed or took over $2 s (is cdn.netbsd.org up? https://status.netbsd.org)" >&2; exit 1; }
-if ! command -v pkgin >/dev/null 2>&1; then
-    repo="https://cdn.netbsd.org/pub/pkgsrc/packages/NetBSD/$(uname -p)/$(uname -r)/All"
-    echo "* installing pkgin from $repo"
-    PKG_PATH="$repo" timeout 600 pkg_add pkgin || pkg_fail "installing pkgin" 600
-    echo "$repo" > /usr/pkg/etc/pkgin/repositories.conf
-fi
-on_scratch /var/db/pkgin/cache  # the downloaded packages
-missing=""
-for p in $PACKAGES; do pkg_info -e "$p" >/dev/null 2>&1 || missing="$missing $p"; done
-if [ -n "$missing" ]; then
-    timeout 600 pkgin -y update >/dev/null || pkg_fail "pkgin update" 600
-    # shellcheck disable=SC2086
-    timeout 1800 pkgin -y install $missing || pkg_fail "pkgin install" 1800
-else
-    echo "* all installed"
-fi
-[ -e /usr/pkg/bin/python3 ] || ln -s python3.11 /usr/pkg/bin/python3
+stage_packages() {
+    # The package tools have no timeout of their own: a server that stops
+    # answering would hang the build, so each gets a limit (timeout(1), in
+    # NetBSD's base system).
+    pkg_fail() { echo "error: $1 failed or took over $2 s (is cdn.netbsd.org up? https://status.netbsd.org)" >&2; exit 1; }
+    if ! command -v pkgin >/dev/null 2>&1; then
+        repo="https://cdn.netbsd.org/pub/pkgsrc/packages/NetBSD/$(uname -p)/$(uname -r)/All"
+        echo "* installing pkgin from $repo"
+        PKG_PATH="$repo" timeout 600 pkg_add pkgin || pkg_fail "installing pkgin" 600
+        echo "$repo" > /usr/pkg/etc/pkgin/repositories.conf
+    fi
+    missing=""
+    for p in $PACKAGES; do pkg_info -e "$p" >/dev/null 2>&1 || missing="$missing $p"; done
+    if [ -n "$missing" ]; then
+        timeout 600 pkgin -y update >/dev/null || pkg_fail "pkgin update" 600
+        # shellcheck disable=SC2086
+        timeout 1800 pkgin -y install $missing || pkg_fail "pkgin install" 1800
+    else
+        echo "* all installed"
+    fi
+    [ -e /usr/pkg/bin/python3 ] || ln -s python3.11 /usr/pkg/bin/python3
+}
 
-step 3a-toolchain build-toolchain.sh
-step 3b-libraries build-libraries.sh
+stage_toolchain() { step toolchain build-toolchain.sh; }
+stage_libraries() { step libraries build-libraries.sh; }
 
-echo "== 4. keeping only what was installed"
-for dir in /var/db/pkgin/cache "$BUILD/src" "$BUILD/obj" "$BUILD/usr" "$PROJECT/downloads"; do
-    umount "$dir"
-done
-umount /scratch
-echo "== done: the toolchain and libraries are in $BUILD"
+stage_unmount_scratch_disk() {
+    for dir in $THROWAWAY; do umount "$dir"; done
+    umount /scratch
+    echo "* the toolchain and libraries are in $BUILD; the scratch disk is gone"
+}
+
+STAGE="${1:?usage: prepare-in-netbsd.sh scratch-disk|packages|toolchain|libraries|unmount-scratch-disk}"
+# A stage runs in a subshell with set -e on (in a function called as
+# "f || ...", sh would ignore set -e), and its logs are kept even if it fails.
+rc=0
+run_stage() { set +e; ( set -e; "$1" ); rc=$?; set -e; }
+case "$STAGE" in
+    scratch-disk)         run_stage stage_scratch_disk ;;
+    packages)             run_stage stage_packages ;;
+    toolchain)            run_stage stage_toolchain ;;
+    libraries)            run_stage stage_libraries ;;
+    unmount-scratch-disk) run_stage stage_unmount_scratch_disk ;;
+    *) echo "error: no stage $STAGE" >&2; exit 2 ;;
+esac
+mkdir -p "$OUT" && cp -R "$BUILD/logs" "$OUT/" 2>/dev/null || true
+exit $rc

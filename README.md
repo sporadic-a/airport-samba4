@@ -125,8 +125,8 @@ goes. Each build step downloads the source archives it needs
   `test-version.sh`, `test-build.sh` (the two VMs, with stand-ins),
   `test-build-toolchain.sh`, `test-fetch-sources.sh` and
   `test-cloud-metadata.sh`.
-- **In a real VM** (a few minutes each): `tests/test-run-vm-job.sh`
-  boots NetBSD and runs a small script in it; `test-build-image-in-netbsd.sh`
+- **In a real VM** (a few minutes each): `tests/test-netbsd-vm.sh` starts
+  NetBSD, runs commands in it and stops it; `test-build-image-in-netbsd.sh`
   checks the scratch disk and a saved, rebooted disk.
 - **With the source archives here** (`scripts/fetch-sources.sh` fetches them; needs
   network): `bash tests/test-fetch-sources-online.sh downloads` checks that `fetch-sources.sh`

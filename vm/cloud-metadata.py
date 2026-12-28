@@ -2,7 +2,7 @@
 """Answer one HTTP request as a cloud's metadata service would, for NetBSD's
 /etc/rc.d/ec2_init: its hostname and the SSH key it installs. Amazon EC2's
 addresses (amd64: user ec2-user) and Oracle Cloud's (aarch64: user opc).
-QEMU runs this once per connection to 169.254.169.254:80 (vm/run-vm-job.sh),
+QEMU runs this once per connection to 169.254.169.254:80 (vm/start-netbsd.sh),
 with the connection on stdin and stdout.
 
     cloud-metadata.py KEY.pub

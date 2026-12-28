@@ -1,9 +1,13 @@
 #!/bin/sh
-# build-in-netbsd.sh -- inside the build image (VM 2, run by scripts/build.sh),
-# as root: build smbd, then run the unit tests. The image already has the
-# packages, NetBSD 7.2's toolchain and the libraries (scripts/prepare-in-netbsd.sh).
+# build-in-netbsd.sh STAGE -- inside the build image, as root (VM 2, run stage
+# by stage by scripts/build.sh). The image already has the packages, NetBSD
+# 7.2's toolchain and the libraries (scripts/prepare-in-netbsd.sh). The
+# stages, in order:
 #
-# Output: $BUILD/samba-stage/smbd.stripped. Logs: $BUILD/logs/.
+#   samba        build smbd (build-samba.sh); put it in $OUT/smbd
+#   unit-tests   run the unit tests
+#
+# Each stage puts the logs so far in $OUT/logs/.
 set -eu
 
 PROJECT="$(cd "$(dirname "$0")/.." && pwd)"
@@ -17,9 +21,26 @@ PATH="/usr/pkg/sbin:/usr/pkg/bin:/sbin:/usr/sbin:/bin:/usr/bin:$PATH"; export PA
 [ -d "$BUILD/tools" ] || { echo "error: no toolchain in $BUILD: not a build image" >&2; exit 1; }
 mkdir -p "$BUILD/logs"
 
-step 1-samba build-samba.sh
+stage_samba() {
+    step samba build-samba.sh
+    cp "$BUILD/samba-stage/smbd.stripped" "$OUT/smbd"
+    echo "* smbd: $(wc -c < "$OUT/smbd") bytes"
+}
 
-echo "== 2. unit tests"
-(cd "$PROJECT" && python3 -m unittest discover -s tests)
+stage_unit_tests() {
+    (cd "$PROJECT" && python3 -m unittest discover -s tests)
+}
 
-echo "== done: $BUILD/samba-stage/smbd.stripped ($(wc -c < "$BUILD/samba-stage/smbd.stripped") bytes)"
+STAGE="${1:?usage: build-in-netbsd.sh samba|unit-tests}"
+mkdir -p "$OUT"
+# A stage runs in a subshell with set -e on (in a function called as
+# "f || ...", sh would ignore set -e), and its logs are kept even if it fails.
+rc=0
+run_stage() { set +e; ( set -e; "$1" ); rc=$?; set -e; }
+case "$STAGE" in
+    samba)      run_stage stage_samba ;;
+    unit-tests) run_stage stage_unit_tests ;;
+    *) echo "error: no stage $STAGE" >&2; exit 2 ;;
+esac
+cp -R "$BUILD/logs" "$OUT/" 2>/dev/null || true
+exit $rc

@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # fetch-image.sh -- print the path of NetBSD's official image for this
-# machine's CPU, for vm/run-vm-job.sh. Fetched once into CACHE and accepted
+# machine's CPU, for vm/start-netbsd.sh. Fetched once into CACHE and accepted
 # only if it matches its pinned SHA-512.
 #
 #   vm/fetch-image.sh        CACHE=/path (default: ~/.cache/airport-samba4)

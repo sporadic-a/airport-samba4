@@ -1,23 +1,35 @@
 #!/usr/bin/env bash
-# prepare-build-image.sh -- make the build image, if there is none yet, and
-# print its path. The build image is NetBSD's official image for this
+# prepare-build-image.sh -- make the build image (VM 1), if there is none for
+# these files yet. The build image is NetBSD's official image for this
 # machine's CPU with the build's packages, NetBSD 7.2's toolchain and the
-# libraries installed; scripts/build.sh boots it to build Samba.
+# libraries installed; scripts/build.sh boots it to build Samba (VM 2).
 #
-#   scripts/prepare-build-image.sh       make it if missing; print its path
-#   scripts/prepare-build-image.sh key   print its key; make nothing
+#   scripts/prepare-build-image.sh             make it if missing (every
+#                                              stage below); print its path
+#   scripts/prepare-build-image.sh key         print its key
+#   scripts/prepare-build-image.sh path        print the path it has, or will have
+#
+# The same, a stage at a time (the build workflow runs each as a step):
+#
+#   scripts/prepare-build-image.sh start       boot VM 1 (the official image,
+#                                              with a scratch disk)
+#   scripts/prepare-build-image.sh stage NAME  run one stage in it, in order:
+#       scratch-disk packages toolchain libraries unmount-scratch-disk
+#       (scripts/prepare-in-netbsd.sh says what each does)
+#   scripts/prepare-build-image.sh finish      stop VM 1, saving its disk as
+#                                              the build image
+#   scripts/prepare-build-image.sh abort       stop VM 1 without saving it
 #
 # It is kept as CACHE/build-image-<key>.qcow2: the key is a hash of
 # everything that goes into it, so a change to any of that makes a new one.
-# Making one (VM 1) boots the official image with a scratch disk, runs
-# scripts/prepare-in-netbsd.sh in it, and saves its disk; it takes a while
-# (the toolchain build), and its logs go to CACHE/build-image-<key>-logs/.
+# VM 1's logs go to CACHE/build-image-<key>-logs/.
 #
 # Settings (environment): CACHE=dir (default: ~/.cache/airport-samba4), and
-#   vm/run-vm-job.sh's (CPUS, MEM_MB, ...).
+#   vm/vm-common.sh's (CPUS, MEM_MB, ...).
 set -euo pipefail
 PROJECT="$(cd "$(dirname "$0")/.." && pwd)"
 CACHE="${CACHE:-$HOME/.cache/airport-samba4}"; export CACHE
+STAGES="scratch-disk packages toolchain libraries unmount-scratch-disk"
 
 # A hash of what goes into the build image: the official NetBSD image, the
 # packages, the toolchain's and the libraries' source archives, the scripts
@@ -33,8 +45,9 @@ image_key() {
             scripts/prepare-in-netbsd.sh scripts/mount-scratch-disk.sh scripts/lib/step.sh
         } | "${sha256[@]}" | cut -c1-16)
 }
+image_path() { echo "$CACHE/build-image-$(image_key).qcow2"; }
 
-# The files to build from: what git does not ignore, committed or not.
+# The files VM 1 works from: what git does not ignore, committed or not.
 # (Not downloads/: in VM 1 the archives are fetched onto the scratch disk.)
 copy_project() {  # copy_project DIR
     (cd "$PROJECT" && git ls-files -co --exclude-standard |
@@ -42,43 +55,62 @@ copy_project() {  # copy_project DIR
         tar -cf - -T -) | tar -xf - -C "$1"
 }
 
-# What runs in VM 1, as root: prepare the image, and hand back the logs.
-write_vm_script() {  # write_vm_script DIR
-    cat > "$1/run.sh" <<'EOF'
-rc=0
-sh scripts/prepare-in-netbsd.sh || rc=$?
-cp -R "$HOME/airport-samba4-build/logs" "$OUT/" 2>/dev/null
-exit $rc
-EOF
+start_vm1() {
+    local in
+    in="$(mktemp -d)"
+    copy_project "$in"
+    bash "$PROJECT/vm/start-netbsd.sh" --scratch 40 "$(bash "$PROJECT/vm/fetch-image.sh")" "$in" ||
+        { rm -rf "$in"; return 1; }
+    rm -rf "$in"
 }
 
-# Boot NetBSD's official image with a scratch disk, run run.sh, and save the
-# VM's disk as the build image if it succeeds.
-launch_vm() {  # launch_vm INDIR OUTDIR IMAGE_FILE
-    bash "$PROJECT/vm/run-vm-job.sh" --scratch 40 --save-disk "$3" \
-        "$(bash "$PROJECT/vm/fetch-image.sh")" "$1" "$2"
+run_stage() {  # run_stage NAME
+    echo "== $1"
+    bash "$PROJECT/vm/run-in-netbsd.sh" sh scripts/prepare-in-netbsd.sh "$1"
 }
 
-[ "${1:-}" = key ] && { image_key; exit 0; }
-IMAGE_FILE="$CACHE/build-image-$(image_key).qcow2"
-if [ -f "$IMAGE_FILE" ]; then echo "$IMAGE_FILE"; exit 0; fi
-
-# Making it: everything shown goes to stderr, so stdout is only the path.
-{
-    echo "* no $IMAGE_FILE; making it (VM 1: packages, toolchain, libraries)"
-    W="$(mktemp -d)"; trap 'rm -rf "$W"' EXIT
-    mkdir "$W/in"
-    copy_project "$W/in"
-    write_vm_script "$W/in"
-    rc=0
-    launch_vm "$W/in" "$W/out" "$IMAGE_FILE" || rc=$?
-    LOGS="${IMAGE_FILE%.qcow2}-logs"
-    rm -rf "$LOGS"; mkdir -p "$LOGS"
-    if [ -d "$W/out/logs" ]; then cp -R "$W/out/logs/." "$LOGS/"; fi
-    if [ $rc != 0 ] || [ ! -f "$IMAGE_FILE" ]; then
-        echo "error: making the build image failed (exit $rc); logs: $LOGS/"
-        exit 1
+# Stop VM 1; with "save", keep its disk as the build image. Its logs go next
+# to the image either way.
+stop_vm1() {  # stop_vm1 save|discard
+    local image logs out rc=0
+    image="$(image_path)"; logs="${image%.qcow2}-logs"
+    out="$(mktemp -d)"
+    if [ "$1" = save ]; then
+        bash "$PROJECT/vm/stop-netbsd.sh" --save-disk "$image" "$out" || rc=$?
+    else
+        bash "$PROJECT/vm/stop-netbsd.sh" "$out" || rc=$?
     fi
-    echo "* made $IMAGE_FILE (logs: $LOGS/)"
-} >&2
-echo "$IMAGE_FILE"
+    rm -rf "$logs"; mkdir -p "$logs"
+    if [ -d "$out/logs" ]; then cp -R "$out/logs/." "$logs/"; fi
+    rm -rf "$out"
+    echo "* VM 1's logs: $logs/"
+    return $rc
+}
+
+# Every stage, in order; VM 1 is stopped whatever happens.
+make_image() {
+    start_vm1 || { stop_vm1 discard || true; return 1; }
+    for s in $STAGES; do
+        run_stage "$s" || { echo "error: stage $s failed"; stop_vm1 discard || true; return 1; }
+    done
+    stop_vm1 save
+    echo "* made $(image_path)"
+}
+
+case "${1:-}" in
+    key)    image_key ;;
+    path)   image_path ;;
+    start)  start_vm1 ;;
+    stage)  run_stage "${2:?usage: scripts/prepare-build-image.sh stage NAME}" ;;
+    finish) stop_vm1 save ;;
+    abort)  stop_vm1 discard ;;
+    "")
+        if [ ! -f "$(image_path)" ]; then
+            # Everything shown goes to stderr, so stdout is only the path.
+            { echo "* no $(image_path); making it (VM 1: packages, toolchain, libraries)"
+              make_image; } >&2 ||
+                { echo "error: making the build image failed" >&2; exit 1; }
+        fi
+        image_path ;;
+    *) echo "usage: scripts/prepare-build-image.sh [key|path|start|stage NAME|finish|abort]" >&2; exit 2 ;;
+esac

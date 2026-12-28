@@ -1,9 +1,9 @@
 #!/bin/sh
 # mount-scratch-disk.sh DIR -- inside NetBSD, as root: make the VM's empty
-# second disk (vm/run-vm-job.sh --scratch) a fresh file system, mounted
+# second disk (vm/start-netbsd.sh --scratch) a fresh file system, mounted
 # on DIR. Work done there (the toolchain build's source and object files)
 # never touches the root disk, so a disk image saved from the root disk
-# (--save-disk) holds only what was installed on it.
+# (vm/stop-netbsd.sh --save-disk) holds only what was installed on it.
 set -eu
 DIR="${1:?usage: mount-scratch-disk.sh DIR}"
 
