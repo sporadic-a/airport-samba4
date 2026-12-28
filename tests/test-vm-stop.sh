@@ -6,11 +6,11 @@
 # Usage: tests/test-vm-stop.sh
 set -u
 PROJECT="$(cd "$(dirname "$0")/.." && pwd)"
-[ -r /proc/sys/kernel/pid_max ] || { echo "SKIP: needs /proc"; exit 0; }
+[ -e /proc/1/environ ] && ! [ -r /proc/1/environ ] || { echo "SKIP: needs Linux's /proc, as a non-root user"; exit 0; }
 T="$(mktemp -d)"; trap 'kill "$pid" 2>/dev/null; rm -rf "$T"' EXIT
 mkdir "$T/bin" "$T/vm"
-# Stub sudo: records that it was asked, does nothing.
-printf '#!/bin/sh\necho "$@" >> "%s/sudo.log"\n' "$T" > "$T/bin/sudo"
+# Stub sudo: records what it was asked; as root it could read the PID file.
+printf '#!/bin/sh\necho "$@" >> "%s/sudo.log"\n[ "$1" = cat ] && echo 4242\nexit 0\n' "$T" > "$T/bin/sudo"
 chmod 755 "$T/bin/sudo"
 stop() { PATH="$T/bin:$PATH" VMDIR="$T/vm" ARCH=aarch64 bash "$PROJECT/vm/netbsd-vm.sh" stop 2>&1; }
 fail=0
@@ -26,10 +26,11 @@ else
     echo "ok   (own VM)"
 fi
 
-# 2. A VM run as root (root-owned PID file), stop run without NET=vmnet.
-ln -s /proc/sys/kernel/pid_max "$pidfile"
+# 2. A VM run as root (a PID file only root can read, as QEMU writes it),
+#    stop run without NET=vmnet.
+ln -s /proc/1/environ "$pidfile"
 out="$(stop)"
-if grep -q '^kill ' "$T/sudo.log" 2>/dev/null; then
+if grep -qx 'kill 4242' "$T/sudo.log" 2>/dev/null; then
     echo "ok   (root VM)"
 else
     echo "FAIL (root VM): sudo not used: $out"; fail=1
