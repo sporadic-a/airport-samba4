@@ -194,8 +194,10 @@ cmd_console() {
 
 cmd_ssh()  { exec ssh -p "$SSH_PORT" -o StrictHostKeyChecking=accept-new -o ConnectTimeout=15 root@localhost; }
 cmd_stop() {
-    if [ -f "$PIDFILE" ]; then $SUDO kill "$(cat "$PIDFILE")" && rm -f "$PIDFILE" && echo "* stopped"
-    else echo "* no background VM"; fi
+    [ -f "$PIDFILE" ] || { echo "* no background VM"; return; }
+    # A VM started as root (NET=vmnet) has a root-owned PID file.
+    if [ -O "$PIDFILE" ]; then kill "$(cat "$PIDFILE")"; else sudo kill "$(cat "$PIDFILE")"; fi
+    rm -f "$PIDFILE" && echo "* stopped"
 }
 
 case "${1:-}" in
