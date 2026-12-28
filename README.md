@@ -96,7 +96,7 @@ poweroff                       # then Ctrl-a x
 ```
 
 From now on, start the VM in the background with `vm/netbsd-vm.sh run`
-(stop it with `vm/netbsd-vm.sh stop`). Its SSH is at `localhost:2222`.
+(check it with `vm/netbsd-vm.sh status`, stop it with `vm/netbsd-vm.sh stop`). Its SSH is at `localhost:2222`.
 
 ### 2. Build
 

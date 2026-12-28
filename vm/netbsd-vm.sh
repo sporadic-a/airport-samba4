@@ -15,6 +15,7 @@
 #   vm/netbsd-vm.sh run       # boot the installed VM in the background
 #   vm/netbsd-vm.sh console   # boot in the foreground with its console here
 #   vm/netbsd-vm.sh ssh       # log in (root@localhost, port 2222)
+#   vm/netbsd-vm.sh status    # is the background VM running?
 #   vm/netbsd-vm.sh stop      # stop the background VM
 #
 # Settings (environment): CPUS=4 MEM_MB=4096 DISK_GB=40 VMDIR=~/netbsd10-vm
@@ -193,10 +194,17 @@ cmd_console() {
 }
 
 cmd_ssh()  { exec ssh -p "$SSH_PORT" -o StrictHostKeyChecking=accept-new -o ConnectTimeout=15 root@localhost; }
+# A VM started as root (NET=vmnet) has a PID file only root can read.
+vm_pid() { if [ -O "$PIDFILE" ]; then cat "$PIDFILE"; else sudo cat "$PIDFILE"; fi; }
+cmd_status() {
+    [ -f "$PIDFILE" ] || { echo "* not running"; return; }
+    pid="$(vm_pid)"
+    if ps -p "$pid" >/dev/null 2>&1; then echo "* running (pid $pid)"
+    else echo "* not running (stale $PIDFILE)"; fi
+}
 cmd_stop() {
     [ -f "$PIDFILE" ] || { echo "* no background VM"; return; }
-    # A VM started as root (NET=vmnet) has a PID file only root can read.
-    if [ -O "$PIDFILE" ]; then kill "$(cat "$PIDFILE")"; else sudo kill "$(sudo cat "$PIDFILE")"; fi
+    if [ -O "$PIDFILE" ]; then kill "$(vm_pid)"; else sudo kill "$(vm_pid)"; fi
     rm -f "$PIDFILE" && echo "* stopped"
 }
 
@@ -205,6 +213,7 @@ case "${1:-}" in
     run)     cmd_run ;;
     console) cmd_console ;;
     ssh)     cmd_ssh ;;
+    status)  cmd_status ;;
     stop)    cmd_stop ;;
-    *) sed -n '2,31p' "$0"; exit 1 ;;
+    *) sed -n '2,/^$/p' "$0"; exit 1 ;;
 esac
