@@ -1,9 +1,13 @@
 # Patches from TimeCapsuleSMB
 
 Copied unchanged from TimeCapsuleSMB (https://github.com/jamesyc/TimeCapsuleSMB),
-commit 1d8f1553 (12 Dec 2026), `build/patches/`. GPLv3.
+commit 1d8f1553 (12 Dec 2026), `build/patches/`, with four changes for Samba
+4.25.4 from its commit 08e6b566 (21 Dec 2026): 0024, 0051 and 0082 are its
+updated versions, and 0080 is dropped (Samba has the fix since 4.25.2). Its
+other changes in that commit, including the new patches 0086 to 0088, are not
+used. GPLv3.
 
-- `samba4x/`: the patch series for Samba 4.25.1 (`series` sets the order) and
+- `samba4x/`: the patch series for Samba 4.25 (`series` sets the order) and
   `overlay/`, 14 new source files copied into the Samba tree before the first
   patch. Among them: emulation of the `*at` system calls Apple's NetBSD 6
   kernel lacks, the fix for that kernel's lost writes to static binaries'

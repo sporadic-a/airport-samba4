@@ -161,12 +161,6 @@
 # completes, so every ignored frame's buffer stays allocated until then. Free
 # each one when its frame is ignored.
 0079-smbd-ignored-frame-free-buffer.patch|free each ignored frame's buffer
-# brl_reconnect_disconnected() frees br_lck on each of its four failure
-# returns, but its caller, share_mode_do_locked_brl_fn(), owns br_lck: after a
-# failed reconnect it reads br_lck->modified from the freed memory, then frees
-# br_lck again, and talloc aborts with "Bad talloc magic value". Leave br_lck
-# to its owner.
-0080-locking-reconnect-br-lck-double-free.patch|leave br_lck to its owner after a failed reconnect
 # share_mode_forall_entries() drops stale share entries: disconnected opens and
 # opens of a dead smbd that another open finds, and the opens the scavenger
 # expires. Each keeps its lease in leases.tdb for good. On the appliance the
@@ -177,18 +171,14 @@
 # open's lease itself; drop that, or it would find the lease already gone and,
 # for a durable open, warn and report failure.
 0081-locking-stale-entry-lease.patch|a share entry dropped as stale takes its lease with it
-# A durable reconnect that fails after smb2srv_open_recreate() stores its open
-# back with disconnect time 0 and no expiry, and keeps the lease and the
-# byte-range locks it has taken over, so nothing expires or releases them.
-# Store the open disconnected with its own disconnect time and schedule the
-# scavenger, as close_durable() does; give up the locks it took over
-# (brl_drop_reconnected()) and remove its lease unless another open holds it.
-# The scavenger finds the share mode entry by the record's file id, which stock
-# leaves zero for a file the open created: fsp_bind_smb() stores the record
-# before the file has an id. smbd_smb2_create_after_exec() stores the file's id
-# with the rest of a durable open's record (cleanup_ph() and net serverid read
-# it too).
-0082-durable-failed-reconnect-cleanup.patch|a failed durable reconnect stores its open disconnected and gives back its locks and lease
+# A durable reconnect whose checks fail after brl_reconnect_disconnected()
+# deletes its share mode entry, so nothing can reconnect the open again, but it
+# keeps the byte-range locks it has taken over, which now belong to a live smbd,
+# and its lease. Nothing releases either while the connection lasts, and the
+# lease record stays for good. Give up the locks (brl_drop_reconnected()) and
+# remove the lease unless another open holds it. Stock stores the open's record
+# disconnected again and has the scavenger expire it.
+0082-durable-failed-reconnect-cleanup.patch|a failed durable reconnect gives back its locks and lease
 # Only an entry's own smbd removes its open records, so an smbd that crashed or
 # was killed leaves them until smbd restarts, and a reconnect refuses such a
 # record. After an unclean exit cleanupd asks the scavenger (an empty
@@ -196,9 +186,9 @@
 # smbds; brl_cleanup_disconnected() and
 # cleanup_disconnected_share_mode_entry_fn() accept an owner that no longer
 # exists. Clean exits, ordinary reconnects included, trigger no walk. An open
-# whose record has no file id (a non-durable open of a file it created, 0082)
-# loses only its record; its share mode entry goes when another open finds it
-# stale. scavenger_cleanup() logs NT_STATUS_CANNOT_DELETE (an open still in
+# whose record has no file id (stock stores a new file's only for a durable
+# open) loses only its record; its share mode entry goes when another open finds
+# it stale. scavenger_cleanup() logs NT_STATUS_CANNOT_DELETE (an open still in
 # use, such as one reconnected before its timer fired) at debug level, where
 # stock logs a warning, and the scavenger ignores a message of the wrong size.
 0077-smbd-release-orphaned-durable-opens.patch|release durable opens left by dead smbds
@@ -478,9 +468,7 @@
 # opens finish closing, but grant the timeout the client asked for, as upstream
 # does (at most 300 seconds, 60 for none): macOS fails Time Machine's reconnect
 # timeout setting unless the grant matches its request, and never uses the
-# grant to decide a reconnect. These retries can take an open over before the
-# scavenger hears it was disconnected, so its "not marked disconnected" line,
-# level 0 in stock, moves to level 3: that is a normal reconnect.
+# grant to decide a reconnect.
 0024-durable-open-live-retry.patch|defer live durable-open reconnects for up to 90 seconds
 # Workaround for a macOS bug: macOS sends each request through a kernel call
 # with a 5 s send timeout that reports success when the timeout cuts the send

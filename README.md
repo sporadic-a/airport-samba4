@@ -115,7 +115,7 @@ scp -P 2222 root@localhost:airport-samba4-build/samba-stage/smbd.stripped "dist/
 ```
 
 Before you build a changed `smbd` to publish, for example to fix a bug, raise
-the build number in `VERSION` (for example `4.25.1-1` to `4.25.1-2`) and delete the old
+the build number in `VERSION` (for example `4.25.4-1` to `4.25.4-2`) and delete the old
 `dist/smbd-*`, so people who installed the old one can see
 there is a new build to install (`<disk>/.samba4/VERSION` on the AirPort
 names the installed one), and bug reports say which build they are about.
@@ -134,7 +134,7 @@ names the installed one), and bug reports say which build they are about.
    - `scripts/build-deps.sh`: GMP, nettle, libtasn1 and GnuTLS as static ARM
      libraries;
    - `scripts/build-samba.sh`: Samba's `smbd`, fully static, with
-     TimeCapsuleSMB's 64 patches and overlay, its configure options
+     TimeCapsuleSMB's 63 patches and overlay, its configure options
      and its configure answers recorded on a real device
      (`patches/timecapsulesmb/samba-cross-answers-netbsd7.txt`);
 4. runs the unit tests.
@@ -170,7 +170,7 @@ symbols, for debugging.
 ### Updating a version
 
 The source archives are pinned to exact versions on purpose: TimeCapsuleSMB's
-Samba patches and configure answers were made for Samba 4.25.1, its GnuTLS
+Samba patches and configure answers were made for Samba 4.25, its GnuTLS
 patch for GnuTLS 3.8.5, and exact pins keep the build reproducible. Change a
 version deliberately (for example for a Samba security release), never by
 accepting whatever is newest:

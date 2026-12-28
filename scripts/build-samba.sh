@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Step 4: cross-compile Samba's smbd (the version in VERSION) for the AirPort, following
-# TimeCapsuleSMB's build (build/_samba4x.sh, NetBSD 7 lane): its 64 patches
+# TimeCapsuleSMB's build (build/_samba4x.sh, NetBSD 7 lane): its 63 patches
 # and overlay (patches/timecapsulesmb), its configure options and its
 # configure answers generated on a real NetBSD 6 device, a fully static smbd
 # with the fork-repair wrappers, and its checks on the result. Needs steps 1

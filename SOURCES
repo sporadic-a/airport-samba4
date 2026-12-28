@@ -12,8 +12,8 @@ dd980dd1dfce2de0746da47011b43efbd909db02b4647be8321fec4972ed3736  netbsd-7.2/gnu
 db8f7d112686348f7c46ead6104575a8dedabd484c772e1cd6706787b8ad9f20  netbsd-7.2/sharesrc.tgz
 9fa37c947f35be6f71517b6ae2a7bd310b1d7fe79cfe8f8803c29ce29d67eb9a  netbsd-7.2/syssrc.tgz
 
-# Samba 4.25.1: https://download.samba.org/pub/samba/stable/ (GPG, samba-pubkey.asc)
-7f367545bca69aa96897628f82f0f04d4b66b3bcb36cb978b9bb952c4b4c428d  samba/samba-4.25.1.tar.gz
+# Samba 4.25.4: https://download.samba.org/pub/samba/stable/ (GPG, samba-pubkey.asc)
+1a9e4545100e412e5404879689e07be8d9ded2b9675745984dbe115ec3e61355  samba/samba-4.25.4.tar.gz
 
 # Dependencies, at the versions TimeCapsuleSMB pins (GPG-verified; the SHA-256
 # values also equal its build/env.sh pins): GMP 6.3.0, nettle 3.10.1 and
