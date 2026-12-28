@@ -1,0 +1,341 @@
+# Build, test and release smbd.
+#
+#   Pull request to main, from a branch in this repo:
+#     test   the scripts (seconds, no VM);
+#     build  only if it changes what goes into smbd: scripts/build.sh,
+#            the same command as on your own computer (scripts/build-in-netbsd.sh checks
+#            the binary for the AirPort kernel's quirks and runs the unit
+#            tests), then test the binary, upload it and attest that this
+#            workflow built it.
+#   Commit on main that changes what goes into smbd, or run by hand:
+#     build        if there is no stored build image for these files, or a
+#                  release is due and no merged pull request built exactly
+#                  these files;
+#     store-image  store a build image the build made (see below);
+#     release    only when SOURCES changed, or run by hand: the merged pull
+#                request's tested smbd (or this run's), as v<samba>-<build>
+#                with smbd-<samba>-<build> and its SHA-256. The Samba version
+#                is the one SOURCES names; the build number is 1 for a new
+#                Samba version, else one more than the last release's. Run by
+#                hand to retry, or to release a change not in SOURCES.
+#   Pull requests from forks are ignored.
+#
+# scripts/build.sh builds in two VMs: VM 1 makes the build image (NetBSD's
+# official image with the packages, NetBSD 7.2's toolchain and the
+# libraries), only if there is none for these files; VM 2 boots it and builds
+# Samba. The build image changes rarely, so it is stored as
+# build-image-<key>.qcow2 on the pre-release "build-images", which is
+# storage, not a release of smbd. Only runs on main store one, and GitHub
+# attests it; a build uses a stored image only if that attestation says this
+# workflow made it on main, so a pull request can never supply one. A pull
+# request that changes what goes into the image makes its own; the run on
+# main after it is merged makes and stores it.
+#
+# GitHub has no NetBSD runners: vm/run-vm-job.sh boots NetBSD under
+# QEMU/KVM on the Linux runner.
+
+name: build
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+    paths:
+      - SOURCES
+      - "patches/**"
+      - "scripts/**"
+      - "tools/**"
+      - "tests/test_*"
+      - vm/run-vm-job.sh
+      - vm/fetch-image.sh
+      - vm/cloud-metadata.py
+      - .github/workflows/build.yml
+  workflow_dispatch:
+
+# A newer commit replaces a run still going for an older one.
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Test the scripts
+        run: |
+          bash tests/test-version.sh
+          bash tests/test-install.sh
+          bash tests/test-build.sh
+          bash tests/test-cloud-metadata.sh
+          bash tests/test-build-toolchain.sh
+          bash tests/test-fetch-sources.sh
+
+  # Is a VM build needed? On main: is a release due, is there a tested smbd
+  # to release, is the build image stored?
+  plan:
+    needs: test
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      actions: read         # find the pull request's run and its artifact
+      pull-requests: read
+    env:
+      GH_TOKEN: ${{ github.token }}
+    outputs:
+      build: ${{ steps.plan.outputs.build }}
+      release: ${{ steps.plan.outputs.release }}
+      run: ${{ steps.plan.outputs.run }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+      - id: plan
+        env:
+          BASE: ${{ github.event.pull_request.base.sha }}
+          BEFORE: ${{ github.event.before }}
+        run: |
+          if [ "$GITHUB_EVENT_NAME" = pull_request ]; then
+              # Build only if the pull request changes what the build reads.
+              changed="$(git diff --name-only "$BASE" HEAD |
+                  grep -E '^(SOURCES$|patches/|scripts/|tools/|tests/test_|vm/(run-vm-job\.sh|fetch-image\.sh|cloud-metadata\.py)$|\.github/workflows/build\.yml$)' |
+                  grep -vx 'scripts/install\.sh' || true)"
+              if [ -n "$changed" ]; then echo "build=true" >> "$GITHUB_OUTPUT"
+              else echo "build=false" >> "$GITHUB_OUTPUT"; echo "nothing that goes into smbd changed"; fi
+              exit 0
+          fi
+
+          # On main. A release is due when SOURCES changed, or when run by hand.
+          release=false
+          if [ "$GITHUB_EVENT_NAME" = workflow_dispatch ] ||
+             git diff --name-only "$BEFORE" "$GITHUB_SHA" | grep -qx SOURCES; then
+              release=true
+          fi
+          echo "release=$release" >> "$GITHUB_OUTPUT"
+
+          # The pull request this commit came from, if it is from a branch in
+          # this repo, built exactly these files and has a tested smbd still
+          # available.
+          run=""
+          pr="$(gh api "repos/$GITHUB_REPOSITORY/commits/$GITHUB_SHA/pulls" \
+              --jq "[.[] | select(.merged_at != null and .head.repo.full_name == \"$GITHUB_REPOSITORY\")][0].number // empty")"
+          if [ -n "$pr" ]; then
+              git fetch -q origin "pull/$pr/head"
+              head="$(git rev-parse FETCH_HEAD)"
+              if [ "$(git rev-parse "$head^{tree}")" = "$(git rev-parse "HEAD^{tree}")" ]; then
+                  for id in $(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/build.yml/runs?head_sha=$head&event=pull_request&status=success" \
+                          --jq '.workflow_runs[].id'); do
+                      if [ -n "$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$id/artifacts" \
+                              --jq '.artifacts[] | select(.name == "build" and .expired == false) | .id')" ]; then
+                          run="$id"; break
+                      fi
+                  done
+              else
+                  echo "pull request #$pr built other files than this commit has"
+              fi
+          fi
+          echo "run=$run" >> "$GITHUB_OUTPUT"
+
+          # Is the build image for these files stored?
+          image="build-image-$(bash scripts/prepare-build-image.sh key).qcow2"
+          stored=false
+          if gh release view build-images --json assets --jq '.assets[].name' 2>/dev/null |
+                  grep -qx "$image"; then
+              stored=true
+          fi
+
+          build=false
+          if [ $stored = false ]; then
+              echo "$image is not stored; building to make it"; build=true
+          elif [ $release = true ] && [ -z "$run" ]; then
+              echo "no tested smbd for these files; building it"; build=true
+          elif [ -n "$run" ]; then
+              echo "using the smbd pull request #$pr built and tested (run $run)"
+          fi
+          echo "build=$build" >> "$GITHUB_OUTPUT"
+
+  build:
+    needs: plan
+    if: needs.plan.outputs.build == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 360
+    permissions:
+      contents: read        # download a stored build image
+      id-token: write       # sign the build attestation
+      attestations: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      MEM_MB: 8192
+    outputs:
+      image: ${{ steps.build.outputs.image }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      # Where the NetBSD images go on the runner.
+      - name: Set the cache folder
+        run: echo "CACHE=$RUNNER_TEMP/cache" >> "$GITHUB_ENV"
+
+      # The build needs about 15 GB; the runner's preinstalled SDKs take most
+      # of its disk.
+      - name: Free disk space on the runner
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache
+          df -h /
+
+      - name: Install QEMU, with KVM for the runner user
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' |
+              sudo tee /etc/udev/rules.d/99-kvm.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+          sudo apt-get update -q
+          sudo apt-get install -y -q qemu-system-x86 qemu-utils
+
+      # Only a build image this workflow stored from main.
+      - name: Fetch the stored build image
+        id: image
+        run: |
+          f="build-image-$(bash scripts/prepare-build-image.sh key).qcow2"
+          mkdir -p "$CACHE"
+          if ! gh release download build-images --pattern "$f" --dir "$CACHE" 2>/dev/null; then
+              echo "$f is not stored; the build makes it (VM 1)"; exit 0
+          fi
+          if gh attestation verify "$CACHE/$f" --repo "$GITHUB_REPOSITORY" \
+                  --cert-identity "https://github.com/$GITHUB_REPOSITORY/.github/workflows/build.yml@refs/heads/main"; then
+              echo "using $f"
+              echo "given=true" >> "$GITHUB_OUTPUT"
+          else
+              echo "$f has no attestation from this workflow on main; the build makes it"
+              rm -f "$CACHE/$f"
+          fi
+
+      - name: Build in NetBSD
+        id: build
+        env:
+          GIVEN: ${{ steps.image.outputs.given }}
+        run: |
+          bash scripts/build.sh out
+          if [ "$GIVEN" != true ]; then echo "image=made" >> "$GITHUB_OUTPUT"; fi
+
+      - name: Test the binary
+        run: |
+          samba="$(PROJECT=. sh -c '. scripts/samba-common.sh; echo "$SAMBA_VERSION"')"
+          file out/smbd
+          file out/smbd | grep -q 'ELF 32-bit LSB executable, ARM' ||
+              { echo "error: out/smbd is not a 32-bit ARM executable"; exit 1; }
+          strings out/smbd | grep -qx "$samba" ||
+              { echo "error: out/smbd does not contain Samba version $samba"; exit 1; }
+          sha256sum out/smbd
+
+      - name: Upload the built smbd and the build logs
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: build
+          path: out/
+          if-no-files-found: ignore
+
+      # For the store-image job, on main only: it attests and stores it.
+      - name: Hand on the build image the build made
+        if: steps.build.outputs.image == 'made' && github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: build-image
+          path: ${{ runner.temp }}/cache/build-image-*.qcow2
+          retention-days: 1
+
+      # GitHub signs, for this workflow: this file was built by this run,
+      # from this commit. Check with: gh attestation verify FILE --repo REPO
+      - name: Attest the build
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-path: out/smbd
+
+  # On main only: attest the build image the build made and store it on the
+  # "build-images" pre-release, for later builds.
+  store-image:
+    needs: build
+    if: needs.build.outputs.image == 'made' && github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write       # the pre-release and its files
+      id-token: write       # sign the build image attestation
+      attestations: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: build-image
+          path: image/
+      - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-path: image/build-image-*.qcow2
+      - name: Store it on the build-images pre-release
+        run: |
+          gh release view build-images >/dev/null 2>&1 ||
+              gh release create build-images --prerelease --target "$GITHUB_SHA" --title "Build images (not a release)" \
+                  --notes "Storage for the build workflow: NetBSD build images (NetBSD's official image with the build's packages, NetBSD 7.2's toolchain and the libraries), as build-image-<key>.qcow2. Not a release of smbd; see the other releases."
+          gh release upload build-images image/build-image-*.qcow2 --clobber
+
+  release:
+    needs: [plan, build]
+    # On main only, when a release is due; after plan, whether build ran or
+    # was not needed.
+    if: >-
+      always() && github.ref == 'refs/heads/main' && github.event_name != 'pull_request' &&
+      needs.plan.result == 'success' && needs.plan.outputs.release == 'true' &&
+      (needs.build.result == 'success' || needs.build.result == 'skipped')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write       # create the tag and the release
+      actions: read         # download the pull request's artifact
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      # The pull request's tested smbd, or this run's own build.
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: build
+          path: out/
+          run-id: ${{ needs.plan.outputs.run || github.run_id }}
+          github-token: ${{ github.token }}
+
+      # v<samba>-<build>: the build number after the last tag for this Samba
+      # version, or 1.
+      - name: Name the release
+        id: name
+        run: |
+          samba="$(PROJECT=. sh -c '. scripts/samba-common.sh; echo "$SAMBA_VERSION"')"
+          last="$(gh api "repos/$GITHUB_REPOSITORY/tags" --paginate --jq '.[].name' |
+              sed -n "s/^v$samba-\([0-9][0-9]*\)\$/\1/p" | sort -n | tail -n 1)"
+          v="$samba-$(( ${last:-0} + 1 ))"
+          mv out/smbd "out/smbd-$v"
+          (cd out && sha256sum "smbd-$v" > "smbd-$v.sha256")
+          echo "samba=$samba" >> "$GITHUB_OUTPUT"
+          echo "v=$v" >> "$GITHUB_OUTPUT"
+          echo "release: v$v"
+
+      - name: Release
+        env:
+          V: ${{ steps.name.outputs.v }}
+          SAMBA: ${{ steps.name.outputs.samba }}
+          FROM: ${{ needs.plan.outputs.run || github.run_id }}
+        run: |
+          gh release create "v$V" "out/smbd-$V" "out/smbd-$V.sha256" \
+              --target "$GITHUB_SHA" --title "v$V" \
+              --notes "Samba $SAMBA smbd for the Apple AirPort, build ${V##*-}, built and tested by this repo's build workflow (run $FROM) from the files of $GITHUB_SHA.
+
+          SHA-256: $(cut -d' ' -f1 "out/smbd-$V.sha256")
+
+          Verify that it was built here: gh attestation verify smbd-$V --repo $GITHUB_REPOSITORY
+
+          Not yet tested on an AirPort by this workflow."
