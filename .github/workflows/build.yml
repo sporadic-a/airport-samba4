@@ -87,6 +87,7 @@ jobs:
           bash tests/test-cloud-metadata.sh
           bash tests/test-build-toolchain.sh
           bash tests/test-fetch-sources.sh
+          bash tests/test-smbd-checks.sh
 
   # Which stages are needed? Is the build image stored, does this change
   # need a build, and on main: is a release due, is there a tested smbd?
@@ -346,20 +347,7 @@ jobs:
           name: smbd
           path: out/
       - name: Test smbd
-        run: |
-          samba="$(PROJECT=. sh -c '. scripts/samba-common.sh; echo "$SAMBA_VERSION"')"
-          file out/smbd
-          file out/smbd | grep -q 'ELF 32-bit LSB executable, ARM' ||
-              { echo "error: out/smbd is not a 32-bit ARM executable"; exit 1; }
-          file out/smbd | grep -q 'statically linked' ||
-              { echo "error: out/smbd is not statically linked"; exit 1; }
-          strings out/smbd | grep -qx "$samba" ||
-              { echo "error: out/smbd does not contain Samba version $samba"; exit 1; }
-          size="$(wc -c < out/smbd)"
-          [ "$size" -le 10485760 ] ||
-              { echo "error: out/smbd is $size bytes, over the 10 MiB that fits the AirPort's RAM disk"; exit 1; }
-          echo "smbd: Samba $samba, $size bytes"
-          sha256sum out/smbd
+        run: bash scripts/test-smbd.sh out/smbd
 
   release:
     needs: [plan, build-smbd, test-smbd]

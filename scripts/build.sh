@@ -8,6 +8,7 @@
 #         image (NetBSD's official image with the packages, NetBSD 7.2's
 #         toolchain and the libraries) if there is none for these files;
 #   VM 2, every build: boots the build image and builds Samba.
+# Then scripts/test-smbd.sh tests the result, as the build workflow does.
 #
 # VM 2 a stage at a time (the build workflow runs each as a step; the build
 # image must exist):
@@ -69,6 +70,8 @@ build_all() {  # build_all OUTDIR
     done
     stop_vm2 "$1"
     [ -f "$1/smbd" ] || { echo "error: the build brought back no smbd"; return 1; }
+    echo "== test-smbd"
+    bash "$PROJECT/scripts/test-smbd.sh" "$1/smbd"
 }
 
 case "${1:?usage: scripts/build.sh OUTDIR | start | stage NAME | finish OUTDIR}" in

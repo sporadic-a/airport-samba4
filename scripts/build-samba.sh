@@ -176,19 +176,14 @@ echo "* compiling smbd"
 compile_with_progress samba_waf build -j "$JOBS" --targets=smbd/smbd
 echo "* checking smbd"
 
-# Checks, as TimeCapsuleSMB's before it stages smbd.
+# Checks, as TimeCapsuleSMB's before it stages smbd, that need the build
+# tree (the link map, smbd's symbols). The checks on the final, stripped
+# smbd (static, no thread-local storage, the size) are scripts/test-smbd.sh.
 SMBD=bin/default/source3/smbd/smbd
 grep -qE '^OUTPUT\(.*source3/smbd/smbd([[:space:]]|\))' "$MAP_FILE" ||
     { echo "error: link map does not name smbd" >&2; exit 1; }
 if grep -qF libpthread.a "$MAP_FILE"; then
     echo "error: smbd links libpthread.a" >&2; exit 1
-fi
-if "$TRIPLE-objdump" -p "$SMBD" | grep -Eq '^[[:space:]]+(INTERP|DYNAMIC)'; then
-    echo "error: smbd is dynamically linked" >&2; exit 1
-fi
-# Static libc's __tls_get_addr only aborts: no thread-local storage at all.
-if "$TRIPLE-readelf" -SW "$SMBD" | grep -Eq '[[:space:]]\.t(data|bss)[[:space:]]'; then
-    echo "error: smbd has thread-local storage" >&2; exit 1
 fi
 verify_data_faultahead "$SMBD" tc_disable_data_faultahead
 symbols="$("$TRIPLE-nm" "$SMBD")"
@@ -204,8 +199,5 @@ verify_fork_repair "$SMBD"
 cp "$SMBD" "$STAGE/smbd"
 "$STRIP" --strip-unneeded -o "$STAGE/smbd.stripped" "$SMBD"
 size="$(wc -c < "$STAGE/smbd.stripped")"
-echo "smbd stripped: $size bytes (limit 10485760, to fit the 16 MB RAM disk)"
-if [ "$size" -gt 10485760 ]; then
-    echo "error: smbd is too big for the AirPort's RAM disk" >&2; exit 1
-fi
+echo "smbd stripped: $size bytes"
 echo "* done: $STAGE/smbd.stripped"

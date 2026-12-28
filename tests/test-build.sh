@@ -9,6 +9,7 @@
 #   - "key" names the image; it changes with the packages, not with the
 #     Samba build script;
 #   - a second build boots the image it made, and VM 1 does not run again;
+#   - the built smbd is tested (scripts/test-smbd.sh);
 #   - a failed build clears an earlier smbd and says so;
 #   - a failed VM 1 stores no image and says so.
 #
@@ -74,6 +75,11 @@ fi
 cp -R "$B/logs" "$OUT/"
 exit $rc
 EOF
+# The test of the result: notes what it tested (it has its own test,
+# tests/test-smbd-checks.sh).
+cat > "$T/proj/scripts/test-smbd.sh" <<'EOF'
+echo "$1" >> "$T/tested"
+EOF
 # Archives already downloaded here (git ignores downloads/).
 mkdir -p "$T/proj/downloads/netbsd-7.2" "$T/proj/downloads/deps"
 touch "$T/proj/downloads/netbsd-7.2/src.tgz" "$T/proj/downloads/deps/gmp.tar.xz"
@@ -82,7 +88,7 @@ echo downloads/ > "$T/proj/.gitignore"
 
 # build CACHE OUTDIR [FAIL] [FAIL_PREPARE]: one build.
 build() {
-    rm -f "$T/booted" "$T/vm-running"
+    rm -f "$T/booted" "$T/vm-running" "$T/tested"
     CACHE="$1" FAIL="${3:-}" FAIL_PREPARE="${4:-}" bash "$T/proj/scripts/build.sh" "$2" > "$T/log" 2>&1
 }
 key_now() { bash "$T/proj/scripts/prepare-build-image.sh" key 2>/dev/null; }
@@ -92,6 +98,7 @@ check() { if eval "$2"; then echo "ok   ($1)"; else echo "FAIL ($1)"; cat "$T/lo
 
 build "$T/cache" "$T/out1"; rc=$?
 check "first build: smbd and logs back" '[ $rc = 0 ] && [ -f "$T/out1/smbd" ] && [ -d "$T/out1/logs" ]'
+check "first build: smbd tested" '[ "$(cat "$T/tested" 2>/dev/null)" = "$T/out1/smbd" ]'
 check "first build: VM 1 made the image" '[ "$(images "$T/cache")" = 1 ] && [ "$(head -n 1 "$T/booted")" = official.img ]'
 check "first build: VM 2 booted it and found the toolchain" '[ "$(tail -n 1 "$T/booted")" != official.img ] && [ "$(cat "$T/out1/logs/given")" = yes ]'
 check "first build: VM 1 was given the archives already here" '[ "$(cat "$T/cache/build-image-$(key_now)-logs/archives-given" 2>/dev/null)" = yes ]'

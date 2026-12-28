@@ -113,18 +113,24 @@ goes. Each build step downloads the source archives it needs
 
 ### 2. Tests
 
-- **During the build:** `build-samba.sh` checks the binary and fails the
-  build if any check fails: fully static, no threads or thread-local storage,
-  every `*at` call goes through the emulation, data fault-ahead is off and
-  `fork` is repaired (the AirPort kernel's quirks), at most 10 MiB stripped.
+- **During the build:** `build-samba.sh` checks what needs the build tree
+  (the link map and `smbd`'s symbols) and fails the build if any check
+  fails: no threads (`libpthread`), every `*at` call goes through the
+  emulation, data fault-ahead is off and `fork` is repaired (the AirPort
+  kernel's quirks).
+- **Testing the result:** `scripts/test-smbd.sh` checks the final,
+  stripped `smbd` is a 32-bit ARM executable, statically linked, with no
+  thread-local storage, built from the Samba version `SOURCES` names, and
+  within the 10 MiB that fit the AirPort's RAM disk. `scripts/build.sh` runs it at the end of a build, and the workflow
+  runs it as its `test-smbd` job.
 - **After the build:** `build-in-netbsd.sh` runs the unit tests in the VM
   (`python3 -m unittest discover -s tests`; they need the toolchain's
   `nbmakefs`, so on another computer they are skipped).
 - **For script development, without an AirPort or a VM** (seconds; the
   workflow runs these on every pull request): `tests/test-install.sh`,
   `test-version.sh`, `test-build.sh` (the two VMs, with stand-ins),
-  `test-build-toolchain.sh`, `test-fetch-sources.sh` and
-  `test-cloud-metadata.sh`.
+  `test-build-toolchain.sh`, `test-fetch-sources.sh`,
+  `test-cloud-metadata.sh` and `test-smbd-checks.sh`.
 - **In a real VM** (a few minutes each): `tests/test-netbsd-vm.sh` starts
   NetBSD, runs commands in it and stops it; `test-build-image-in-netbsd.sh`
   checks the scratch disk and a saved, rebooted disk.
