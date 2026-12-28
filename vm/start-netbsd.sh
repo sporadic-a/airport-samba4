@@ -56,14 +56,20 @@ if [ -z "${ACCEL:-}" ]; then
     else ACCEL=tcg; fi
 fi
 
-rm -rf "$VM_STATE"; mkdir -p "$VM_STATE"
+$SUDO rm -rf "$VM_STATE"; mkdir -p "$VM_STATE"
+# With NET=vmnet, a second network card on macOS's shared network.
+VMNET=()
+if [ "$NET" = vmnet ]; then
+    echo "* NET=vmnet: QEMU runs under sudo, for macOS's shared network"
+    VMNET=( -netdev vmnet-shared,id=n1 -device virtio-net-pci,netdev=n1 )
+fi
 console=""      # the follower showing NetBSD's console while it boots
 # If starting fails, nothing is left running.
 started=no
 on_exit() {
     if [ -n "$console" ]; then kill "$console" 2>/dev/null || true; fi
     if [ $started = no ]; then
-        pid="$(vm_pid)" && kill "$pid" 2>/dev/null || true
+        pid="$(vm_pid)" && $SUDO kill "$pid" 2>/dev/null || true
     fi
 }
 trap on_exit EXIT
@@ -105,12 +111,15 @@ else
 fi
 
 echo "* booting NetBSD (accel $ACCEL; console log: $VM_STATE/console.log)"
-"$QEMU" "${MACHINE[@]}" -accel "$ACCEL" -smp "$CPUS" -m "$MEM_MB" \
+$SUDO "$QEMU" "${MACHINE[@]}" -accel "$ACCEL" -smp "$CPUS" -m "$MEM_MB" \
     "${DISKS[@]}" \
     -netdev "user,id=n0,net=169.254.169.0/24,ipv6=off,hostfwd=tcp:127.0.0.1:${SSH_PORT}-:22,guestfwd=tcp:169.254.169.254:80-cmd:python3 $VM_DIR/cloud-metadata.py $VM_STATE/key.pub" \
     -device virtio-net-pci,netdev=n0 \
+    "${VMNET[@]}" \
     -display none -serial "file:$VM_STATE/console.log" \
     -pidfile "$VM_STATE/qemu.pid" -daemonize
+# Under sudo (NET=vmnet) QEMU makes these root's: let the scripts read them.
+if [ -n "$SUDO" ]; then $SUDO chmod a+r "$VM_STATE/qemu.pid" "$VM_STATE/console.log"; fi
 
 # Follow a console log as plain text: its terminal control codes (clearing
 # the screen, colours, cursor moves) and carriage returns are dropped.
@@ -152,4 +161,33 @@ echo "* copying $INDIR in"
 "${SSH[@]}" "su -l root -c 'rm -rf ~$VMUSER/in ~$VMUSER/out' && mkdir out"
 "${SCP[@]}" "$INDIR" "$VMUSER@127.0.0.1:in"
 started=yes
+
+# With NET=vmnet: the address macOS's DHCP gave the second card (vioif1).
+if [ "$NET" = vmnet ]; then
+    address=""
+    for _ in $(seq 30); do
+        address="$("${SSH[@]}" "/sbin/ifconfig vioif1 2>/dev/null" | awk '$1 == "inet" { sub("/.*", "", $2); print $2; exit }')"
+        [ -n "$address" ] && break
+        sleep 2
+    done
+    if [ -n "$address" ]; then
+        # Replies to other machines must leave by this card too, so the
+        # default route goes to its gateway, which macOS's shared network has
+        # at .1. (The metadata address and DNS are on the first card's own
+        # network, so they still work.)
+        gateway="${address%.*}.1"
+        # And the VM also takes the network's .2: the one address on it that
+        # the sandbox of whoever shares this folder may reach.
+        fixed="${address%.*}.2"
+        "${SSH[@]}" "su -l root -c '/sbin/route -q change default $gateway'"
+        if [ "$address" != "$fixed" ]; then
+            "${SSH[@]}" "su -l root -c '/sbin/ifconfig vioif1 inet $fixed netmask 255.255.255.0 alias'"
+        fi
+        echo "* default route: $gateway (macOS's shared network); also at $fixed"
+        echo "$fixed" > "$VM_STATE/address"
+        echo "* on macOS's shared network: ssh -i $VM_STATE/key $VMUSER@$fixed"
+    else
+        echo "* NET=vmnet: the second card got no address (the VM still works over localhost)"
+    fi
+fi
 echo "* VM running (vm/run-in-netbsd.sh runs commands in it, vm/stop-netbsd.sh stops it)"

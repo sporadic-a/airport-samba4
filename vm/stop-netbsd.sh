@@ -39,11 +39,11 @@ if [ -n "$pid" ]; then
     echo "* powering the VM off"
     "${SSH[@]}" "su -l root -c '/sbin/shutdown -p now'" >/dev/null 2>&1 || true
     waited=0
-    while kill -0 "$pid" 2>/dev/null; do
-        if [ $waited -ge 120 ]; then echo "* still running after 120 s; stopping it"; kill "$pid" 2>/dev/null || true; break; fi
+    while ps -p "$pid" >/dev/null 2>&1; do
+        if [ $waited -ge 120 ]; then echo "* still running after 120 s; stopping it"; $SUDO kill "$pid" 2>/dev/null || true; break; fi
         sleep 2; waited=$((waited + 2))
     done
-    while kill -0 "$pid" 2>/dev/null; do sleep 1; done
+    while ps -p "$pid" >/dev/null 2>&1; do sleep 1; done
 else
     echo "* no VM running"
 fi
@@ -59,5 +59,5 @@ if [ -n "$SAVE_DISK" ]; then
         echo "error: not saving the disk: the VM was not running, or its results did not come back"; rc=1
     fi
 fi
-rm -rf "$VM_STATE"
+$SUDO rm -rf "$VM_STATE"
 exit $rc

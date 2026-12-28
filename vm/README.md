@@ -64,6 +64,23 @@ For VM 1, two options:
   image: the build image. As the throwaway files never reached it, it holds
   only what was installed.
 
+### Reaching the VM from another machine (macOS)
+
+With `NET=vmnet` (macOS only), the VM also gets a second network card on
+macOS's shared network, so another machine on that network can SSH straight
+into it (for example to follow a build): QEMU then runs under `sudo`, the
+VM's details, its key included, go to `out/vm/` in this repo instead of
+`~/.cache/airport-samba4/vm/`, and the VM is also at that network's `.2`
+address, written to `out/vm/address`:
+
+```
+NET=vmnet scripts/build.sh out
+ssh -i out/vm/key opc@$(cat out/vm/address)
+```
+
+The VM's default route then goes through that card (its key and DNS still
+come over the first one).
+
 ## Tests
 
 - `tests/test-netbsd-vm.sh` starts NetBSD, runs commands in it (it keeps
