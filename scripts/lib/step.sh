@@ -8,7 +8,8 @@ step() {
     log="$BUILD/logs/$1.log"
     status="$BUILD/logs/.$1.exit"
     echo "== $1 (log: $log)"
-    { bash "$PROJECT/scripts/$2" 2>&1; echo $? > "$status"; } |
+    # (The status is noted even when the step fails, under set -e.)
+    { rc=0; bash "$PROJECT/scripts/$2" 2>&1 || rc=$?; echo $rc > "$status"; } |
         tee "$log" | grep --line-buffered -E '^\* |^  [^ ]+: OK$' || true
     rc="$(cat "$status")"; rm -f "$status"
     if [ "$rc" != 0 ]; then
