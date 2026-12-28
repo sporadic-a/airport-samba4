@@ -88,11 +88,10 @@ come over the first one).
 - `tests/test-build-image-in-netbsd.sh` checks the scratch disk and a saved
   disk, in two short boots.
 
-Both VMs have run on macOS with the ARM image (NetBSD 10.2, hardware
-acceleration), giving the released `smbd` byte for byte; that was before
-the split into start, run and stop, which has not run in a VM yet. The amd64 image is
-NetBSD 10.2's too, checked against the SHA-512 NetBSD publishes, but has not
-yet been booted in this setup.
+Both VMs have run, with NetBSD 10.2 and hardware acceleration, on macOS
+with the ARM image and on GitHub's x86 runners with the amd64 image; both
+gave the released `smbd` byte for byte, so the CPU type does not change the
+result.
 
 NetBSD publishes a SHA-512 for the amd64 image but not for `arm64.img.gz`.
 `fetch-image.sh` pins the SHA-512 of the copy downloaded from NetBSD's
@@ -104,5 +103,4 @@ The build workflow runs the same `scripts/build.sh`, with hardware
 acceleration (KVM). The build image is stored on the pre-release
 `build-images`; only a run on `main` stores one, and GitHub attests it. A
 build uses a stored image only if that attestation says this workflow made
-it on `main`, so a pull request can never supply one. This has not run on
-GitHub yet.
+it on `main`, so a pull request can never supply one.

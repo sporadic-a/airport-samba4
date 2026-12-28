@@ -62,7 +62,9 @@ change before you commit it.
 - QEMU: `brew install qemu` on a Mac; on Debian/Ubuntu, `qemu-system-arm
   qemu-efi-aarch64 qemu-utils` on an ARM computer, `qemu-system-x86
   qemu-utils` on a PC. The VM uses your computer's own CPU type with hardware
-  acceleration (HVF on macOS, KVM on Linux).
+  acceleration (HVF on macOS, KVM on Linux). The CPU type does not change
+  the result: builds on Apple Silicon (arm64) and on GitHub's x86 runners
+  (amd64) have given the same `smbd`, byte for byte.
 - Internet access: the build downloads NetBSD's image, its packages and the
   source archives.
 
