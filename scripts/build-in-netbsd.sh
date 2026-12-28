@@ -25,6 +25,10 @@ stage_samba() {
     step samba build-samba.sh
     cp "$BUILD/samba-stage/smbd.stripped" "$OUT/smbd"
     echo "* smbd: $(wc -c < "$OUT/smbd") bytes"
+    # What smbd was linked from (which libraries, which members), and what
+    # Samba's configure found: kept with the logs.
+    cp "$BUILD/samba-work/smbd.map" "$BUILD/logs/smbd.map" 2>/dev/null || true
+    cp "$BUILD/src/samba/bin/config.log" "$BUILD/logs/samba-config.log" 2>/dev/null || true
 }
 
 stage_unit_tests() {
