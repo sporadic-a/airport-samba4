@@ -98,6 +98,9 @@ poweroff                       # then Ctrl-a x
 From now on, start the VM in the background with `vm/netbsd-vm.sh run`
 (check it with `vm/netbsd-vm.sh status`, stop it with `vm/netbsd-vm.sh stop`). Its SSH is at `localhost:2222`.
 
+To reach the VM from another machine, start it with `NET=vmnet vm/netbsd-vm.sh run`
+(macOS; needs sudo) and use its own address, port 22.
+
 ### 2. Build
 
 With the VM running (`vm/netbsd-vm.sh run`), from this directory: copy what
