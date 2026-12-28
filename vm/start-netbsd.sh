@@ -45,7 +45,22 @@ for c in "$QEMU" qemu-img ssh scp ssh-keygen python3; do
 done
 if vm_pid >/dev/null; then echo "error: a VM is already running (vm/stop-netbsd.sh stops it)" >&2; exit 2; fi
 
-CPUS="${CPUS:-$(nproc 2>/dev/null || sysctl -n hw.ncpu)}"
+# How many CPUs the VM gets, unless CPUS says: on a Mac, half of each kind
+# of core it has (performance and efficiency; half of all, on a Mac with one
+# kind), at least one, so macOS, its window manager and other VMs keep the
+# rest; elsewhere (a build runner), all.
+default_cpus() {
+    local p e n
+    if [ "$(uname -s)" = Darwin ]; then
+        p="$(sysctl -n hw.perflevel0.physicalcpu 2>/dev/null || true)"
+        e="$(sysctl -n hw.perflevel1.physicalcpu 2>/dev/null || true)"
+        if [ -n "$p" ] && [ -n "$e" ]; then n=$(( p / 2 + e / 2 ))
+        else n=$(( $(sysctl -n hw.ncpu) / 2 )); fi
+        echo $(( n > 0 ? n : 1 )); return
+    fi
+    nproc
+}
+CPUS="${CPUS:-$(default_cpus)}"
 MEM_MB="${MEM_MB:-4096}"
 DISK_GB="${DISK_GB:-40}"
 BOOT_TIMEOUT="${BOOT_TIMEOUT:-1800}"
@@ -110,8 +125,12 @@ else
     MACHINE=( -machine q35 -smbios type=1,manufacturer="Amazon EC2",product=netbsd-run )
 fi
 
-echo "* booting NetBSD (accel $ACCEL; console log: $VM_STATE/console.log)"
-$SUDO "$QEMU" "${MACHINE[@]}" -accel "$ACCEL" -smp "$CPUS" -m "$MEM_MB" \
+echo "* booting NetBSD: $CPUS CPUs, $MEM_MB MB (accel $ACCEL; console log: $VM_STATE/console.log)"
+# On a Mac, QEMU runs at "utility" priority (taskpolicy), so macOS favours
+# the efficiency cores for it and keeps the performance cores for the user.
+PRIORITY=()
+if [ "$(uname -s)" = Darwin ]; then PRIORITY=(taskpolicy -c utility); fi
+$SUDO "${PRIORITY[@]}" "$QEMU" "${MACHINE[@]}" -accel "$ACCEL" -smp "$CPUS" -m "$MEM_MB" \
     "${DISKS[@]}" \
     -netdev "user,id=n0,net=169.254.169.0/24,ipv6=off,hostfwd=tcp:127.0.0.1:${SSH_PORT}-:22,guestfwd=tcp:169.254.169.254:80-cmd:python3 $VM_DIR/cloud-metadata.py $VM_STATE/key.pub" \
     -device virtio-net-pci,netdev=n0 \

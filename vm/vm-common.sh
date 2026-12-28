@@ -11,7 +11,8 @@
 #   that network can reach with VM_STATE/key. QEMU needs root for this, so it
 #   runs under sudo.
 #
-# Settings (environment): CPUS (default: all) MEM_MB=4096 DISK_GB=40
+# Settings (environment): CPUS (default: on a Mac, half of each kind of core,
+#   with QEMU at utility priority; elsewhere, all) MEM_MB=4096 DISK_GB=40
 #   SSH_PORT=2223 BOOT_TIMEOUT=1800 (seconds to wait for SSH)
 #   ARCH=aarch64|x86_64 (default: this machine's; must match the image)
 #   ACCEL=kvm|hvf|tcg (default: hvf on macOS, kvm if /dev/kvm is usable,
