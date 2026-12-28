@@ -5,9 +5,12 @@
 # TimeCapsuleSMB's Samba patches; NetBSD 10's did not (TimeCapsuleSMB DETAIL.md).
 #
 # Safe to rerun: build.sh -u continues where it
-# left off instead of starting again.
+# left off instead of starting again. A toolchain already built from the same
+# inputs (NetBSD's source sets in SOURCES and this script), recorded in
+# $BUILD/.netbsd-inputs, is not built again; the build workflow restores one
+# so from its cache.
 #
-# Usage: scripts/build-netbsd.sh
+# Usage: scripts/build-toolchain.sh
 #   BUILD=/path  build location (default: ~/airport-samba4-build); must be on a
 #                case-sensitive filesystem
 #   JOBS=n       parallel jobs (default: number of CPUs)
@@ -21,6 +24,13 @@ JOBS="${JOBS:-$(nproc 2>/dev/null || sysctl -n hw.ncpu)}"
 
 mkdir -p "$BUILD"
 
+inputs() { grep ' netbsd-7\.2/' "$PROJECT/SOURCES"; cat "$0"; }
+if [ -d "$BUILD/tools" ] && [ -d "$BUILD/destdir" ] &&
+   inputs | cmp -s - "$BUILD/.netbsd-inputs"; then
+    echo "* NetBSD 7.2 toolchain and system already built from these inputs"
+    exit 0
+fi
+
 # NetBSD's build output can contain names that differ only in case.
 touch "$BUILD/CaseTest"
 if [ -e "$BUILD/casetest" ]; then
@@ -31,6 +41,8 @@ fi
 rm -f "$BUILD/CaseTest"
 
 if [ ! -x "$BUILD/usr/src/build.sh" ]; then
+    bash "$PROJECT/scripts/fetch-sources.sh" \
+        netbsd-7.2/src.tgz netbsd-7.2/gnusrc.tgz netbsd-7.2/sharesrc.tgz netbsd-7.2/syssrc.tgz
     echo "* Unpacking NetBSD 7.2 sources into $BUILD"
     for set in src gnusrc sharesrc syssrc; do
         tar -xzf "$SETS/$set.tgz" -C "$BUILD"
@@ -97,3 +109,5 @@ cd "$BUILD/usr/src"
     -V MKYP=no -V MKHESIOD=no -V MKSKEY=no -V MKUNBOUND=no -V MKPAM=no \
     -V "CHECKFLIST_FLAGS=-m -e" -V NO_PTHREADS=1 \
     tools distribution
+
+inputs > "$BUILD/.netbsd-inputs"   # what this toolchain was built from

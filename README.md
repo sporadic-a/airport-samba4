@@ -48,127 +48,122 @@ delete the folder to turn it off again.
 ## Rebuilding samba4 binary
 
 Samba's cross build runs some of its tools with the build machine's compiler
-against the target's headers, so the build runs in a
-**NetBSD 10.2 virtual machine**. Inside it, the build first cross-compiles
-NetBSD **7.2**'s toolchain and system libraries (the AirPort's NetBSD 6(ish)
-kernel will run NetBSD 7's ARM binaries), then the libraries Samba needs, then `smbd`.
-Everything else runs on your own computer, macOS or Linux.
+against the target's headers, so the build runs in a **NetBSD 10 virtual
+machine**, started fresh for each build from NetBSD's own official image.
+Inside it, the build first cross-compiles NetBSD **7.2**'s toolchain and
+system libraries (the AirPort's NetBSD 6(ish) kernel will run NetBSD 7's ARM
+binaries), then the libraries Samba needs, then `smbd`. GitHub runs the same
+command for releases (see "Releases" below); build it yourself to test a
+change before you commit it.
 
 ### 0. What you need
 
-- A Mac or Linux computer with `bash`, `curl`, `ssh` and `tar`.
-- QEMU. `vm/netbsd-vm.sh` installs it with Homebrew on a Mac; on Linux,
-  install it from your distribution (Debian/Ubuntu: `qemu-system-arm
-  qemu-efi-aarch64 qemu-utils`, or `qemu-system-x86 qemu-utils` on a PC).
-  The VM uses your computer's own CPU type with hardware acceleration (HVF on
-  macOS, KVM on Linux): aarch64 on Apple Silicon or ARM Linux, x86_64 on a
-  PC.
-- Internet access for the VM: the build downloads NetBSD packages and the
-  source archives inside it.
+- A Mac or Linux computer with `bash`, `curl`, `git`, `ssh` and `python3`.
+- QEMU: `brew install qemu` on a Mac; on Debian/Ubuntu, `qemu-system-arm
+  qemu-efi-aarch64 qemu-utils` on an ARM computer, `qemu-system-x86
+  qemu-utils` on a PC. The VM uses your computer's own CPU type with hardware
+  acceleration (HVF on macOS, KVM on Linux).
+- Internet access: the build downloads NetBSD's image, its packages and the
+  source archives.
 
-Note: The VM CPU type does not change the result, but if you match the CPU type to your host machine, the VM should run much faster.
-
-### 1. Set up the NetBSD VM (once)
+### 1. Build
 
 ```
-vm/netbsd-vm.sh install
+scripts/build.sh out
 ```
 
-This downloads NetBSD 10.2's installer and starts it in QEMU.
-Answer the installer (sysinst) like this:
+This builds in two NetBSD VMs, under QEMU, each booted fresh and thrown away
+afterwards, and brings back `out/smbd` and the build logs in `out/logs/`:
 
-- install to the larger (40 GB) disk; GPT; whole disk;
-- distribution sets: **Full installation without X11** (it includes `comp`,
-  the compiler and headers the build needs);
-- network: DHCP (autoconfigure); **enable sshd**; set a **root password**;
-- finish, then quit QEMU with **Ctrl-a x**.
+1. **VM 1, only when needed,** makes the *build image*: it boots NetBSD's
+   official image for your computer's CPU (fetched once and checked against
+   its SHA-512), installs the build's packages, builds NetBSD 7.2's toolchain
+   and the libraries, and saves its disk as
+   `~/.cache/airport-samba4/build-image-<key>.qcow2` (about 900 MB). The key
+   is a hash of everything that goes into the image, so VM 1 runs again only
+   when one of those changes. On Apple Silicon this takes about 20 minutes.
+2. **VM 2, every build,** boots the build image and builds Samba on a copy
+   of this directory: about 5 minutes.
 
-(aarch64 only: if the VM stops at a `Shell>` prompt instead of booting,
-type `FS0:` and then `EFI\BOOT\bootaa64.efi`.)
+`vm/README.md` explains how the VMs run unattended.
 
-Then let root log in over SSH, which NetBSD refuses by default:
+Install the result on a test AirPort with
+`scripts/install.sh AIRPORT_ADDRESS out/smbd`.
 
-```
-vm/netbsd-vm.sh console        # log in as root, then:
-echo 'PermitRootLogin yes' >> /etc/ssh/sshd_config
-/etc/rc.d/sshd restart
-poweroff                       # then Ctrl-a x
-```
+What runs inside NetBSD, each step logged, its status lines shown as it
+goes. Each build step downloads the source archives it needs
+(`scripts/fetch-sources.sh`, accepting each only if its SHA-256 matches
+`SOURCES`):
 
-From now on, start the VM in the background with `vm/netbsd-vm.sh run`
-(check it with `vm/netbsd-vm.sh status`, stop it with `vm/netbsd-vm.sh stop`). Its SSH is at `localhost:2222`.
-
-To reach the VM from another machine, start it with `NET=vmnet vm/netbsd-vm.sh run`
-(macOS; needs sudo) and use its own address, port 22.
-
-### 2. Build
-
-With the VM running (`vm/netbsd-vm.sh run`), from this directory: copy what
-the build needs into the VM (the scripts, patches, `SOURCES` and `VERSION`,
-plus the unit tests and the tool they test), build there, and copy the result
-back to `dist/`, named after `VERSION`. Each command
-asks for the VM's root password. The VM downloads the source archives itself,
-so your computer needs no copy of them.
-
-```
-COPYFILE_DISABLE=1 tar -cf - SOURCES VERSION scripts patches tests tools |
-    ssh -p 2222 root@localhost 'mkdir -p airport-samba4 && tar -xf - -C airport-samba4'
-ssh -p 2222 root@localhost sh airport-samba4/scripts/build.sh
-scp -P 2222 root@localhost:airport-samba4-build/samba-stage/smbd.stripped "dist/smbd-$(cat VERSION)"
-```
-
-Before you build a changed `smbd` to publish, for example to fix a bug, raise
-the build number in `VERSION` (for example `4.25.4-1` to `4.25.4-2`) and delete the old
-`dist/smbd-*`, so people who installed the old one can see
-there is a new build to install (`<disk>/.samba4/VERSION` on the AirPort
-names the installed one), and bug reports say which build they are about.
-
-`scripts/build.sh`, inside the VM:
-
-1. installs the packages the build uses from pkgsrc (`gcc7`, `bison`, Parse::Yapp, `git`, `gmake`, `bash`,
-   GNU tools, `python3`, ...);
-2. downloads the source archives (`scripts/setup.sh`: about 400 MB, NetBSD
-   7.2's source sets, Samba, GMP, nettle, libtasn1, GnuTLS) into
-   `downloads/`, accepting each only if its SHA-256 matches `SOURCES`, and
-   keeping any already there and correct;
-3. runs the build steps, each logged in `~/airport-samba4-build/logs/`:
-   - `scripts/build-netbsd.sh`: NetBSD 7.2's cross toolchain and system
-     libraries (evbarm/earmv4), the longest step on a first build;
-   - `scripts/build-deps.sh`: GMP, nettle, libtasn1 and GnuTLS as static ARM
-     libraries;
-   - `scripts/build-samba.sh`: Samba's `smbd`, fully static, with
+- **VM 1,** `scripts/prepare-in-netbsd.sh`, with everything it throws away
+  (sources, object files, downloads) on a scratch disk, so the saved image
+  holds only what was installed:
+  1. installs the packages the build uses from pkgsrc, listed with their
+     reasons in `scripts/build-packages.txt`;
+  2. `scripts/build-toolchain.sh`: NetBSD 7.2's cross toolchain and system
+     libraries (evbarm/earmv4), from NetBSD 7.2's source sets (about 330 MB);
+  3. `scripts/build-libraries.sh`: GMP, nettle, libtasn1 and GnuTLS as static
+     ARM libraries.
+- **VM 2,** `scripts/build-in-netbsd.sh`:
+  1. `scripts/build-samba.sh`: Samba's `smbd`, fully static, with
      TimeCapsuleSMB's 63 patches and overlay, its configure options
      and its configure answers recorded on a real device
      (`patches/timecapsulesmb/samba-cross-answers-netbsd7.txt`);
-4. runs the unit tests.
+  2. runs the unit tests.
 
-### 3. Tests
-
-The first two run automatically during the build; the others are run by hand.
+### 2. Tests
 
 - **During the build:** `build-samba.sh` checks the binary and fails the
   build if any check fails: fully static, no threads or thread-local storage,
   every `*at` call goes through the emulation, data fault-ahead is off and
   `fork` is repaired (the AirPort kernel's quirks), at most 10 MiB stripped.
-- **After the build:** `build.sh` runs the unit tests in the VM
+- **After the build:** `build-in-netbsd.sh` runs the unit tests in the VM
   (`python3 -m unittest discover -s tests`; they need the toolchain's
   `nbmakefs`, so on another computer they are skipped).
-- **For script development:** `tests/test-install.sh` tests `install.sh`
-  without an AirPort.
-- **In the VM, after a build** (it uses the archives there; needs network):
-  `bash airport-samba4/tests/test-setup.sh airport-samba4/downloads` checks
-  that `setup.sh` fetches a missing archive, replaces a corrupt one and
-  keeps good ones.
+- **For script development, without an AirPort or a VM** (seconds; the
+  workflow runs these on every pull request): `tests/test-install.sh`,
+  `test-version.sh`, `test-build.sh` (the two VMs, with stand-ins),
+  `test-build-toolchain.sh`, `test-fetch-sources.sh` and
+  `test-cloud-metadata.sh`.
+- **In a real VM** (a few minutes each): `tests/test-run-vm-job.sh`
+  boots NetBSD and runs a small script in it; `test-build-image-in-netbsd.sh`
+  checks the scratch disk and a saved, rebooted disk.
+- **With the source archives here** (`scripts/fetch-sources.sh` fetches them; needs
+  network): `bash tests/test-fetch-sources-online.sh downloads` checks that `fetch-sources.sh`
+  fetches a missing archive, replaces a corrupt one and keeps good ones.
 
-### 4. The result
+### 3. The result
 
-`dist/smbd-VERSION` (about 10 MB, stripped), where `VERSION` (the file at
-the top of this repo, the one place the version is set) is Samba's version,
-then a build number, raised when the binary changes for the same Samba version
-(back to 1 for a new Samba version). `scripts/install.sh` installs it. The
-repo ships a built copy there, so installing needs no build. In the VM it is
-`~/airport-samba4-build/samba-stage/smbd.stripped`, next to `smbd` with
-symbols, for debugging.
+`out/smbd` (about 10 MB, stripped). The repo ships a built copy in `dist/`,
+which `scripts/install.sh` installs, so installing needs no build.
+
+### Releases
+
+GitHub builds, tests and releases `smbd` by itself
+(`.github/workflows/build.yml`). Work on a branch in this repo and open a
+pull request to `main`:
+
+- **Every pull request** runs the script tests (seconds, no VM).
+- **A pull request that changes what goes into `smbd`** (`SOURCES`, the
+  patches, the build scripts) also builds it with `scripts/build.sh`, tests
+  the result, and attests that the workflow built it. Check a downloaded file
+  with `gh attestation verify FILE --repo sporadic-a/airport-samba4`.
+- **Merging a change to `SOURCES`** releases the pull request's tested `smbd`
+  as `v<samba>-<build>`, with `smbd-<samba>-<build>` and its SHA-256. If there
+  is no tested build of exactly the merged files, it builds one first.
+
+The Samba version is the one `SOURCES` names, the one place it is set; the
+build number is 1 for a new Samba version, else one more than the last
+release's. To release a change that is not in `SOURCES` (a patch, a build
+script), or to retry a failed run, run the workflow by hand from the Actions
+tab: it releases the next build number. Pull requests from forks are ignored.
+
+To save time, the build image (VM 1's work: the packages, NetBSD 7.2's
+toolchain and the libraries) is kept on the pre-release `build-images`, which
+is storage, not a release, and later builds only build Samba. Only a run on
+`main` stores one, and a build uses a stored image only if GitHub's
+attestation shows this workflow made it on `main`, so a pull request can
+never supply one.
 
 ### Updating a version
 
@@ -181,14 +176,15 @@ accepting whatever is newest:
 1. Download the new archive and check it against its project's signature or
    published checksum, once.
 2. Record it:
-   - Samba: the new version in `VERSION`, with build number 1 (`4.26.0-1`);
-     the libraries: the archive name and URL in `scripts/build-deps.sh` and
-     `scripts/setup.sh`;
-   - `SOURCES`: its SHA-256 and file name.
-3. Rebuild. For Samba or GnuTLS, the patches must still apply: the build
-   checks each with `git apply --check` and stops if one does not. A new
-   Samba also needs configure answers made for it.
-4. Remove the old `dist/smbd-*`, test the new one on an AirPort, and commit.
+   - `SOURCES`: its SHA-256 and file name (for Samba, that is all: the
+     version comes from the file name);
+   - the libraries: also the archive name and URL in `scripts/build-libraries.sh`
+     and `scripts/fetch-sources.sh`.
+3. Build it yourself and test it on an AirPort. For Samba or GnuTLS, the
+   patches must still apply: the build checks each with `git apply --check`
+   and stops if one does not. A new Samba also needs configure answers made
+   for it.
+4. Commit: GitHub builds, tests and releases it (see "Releases").
 
 NetBSD 7.2 stays: it is what TimeCapsuleSMB's patches and configure answers
 target. NetBSD 10's libraries fail on the AirPort; 8 and 9 are untested.

@@ -3,10 +3,10 @@
 # the AirPort: GMP -> nettle -> libtasn1 -> GnuTLS, at the versions and with
 # the options TimeCapsuleSMB uses (its build/_samba4x.sh): no threads (GnuTLS
 # patched, patches/timecapsulesmb/gnutls), nettle's ARMv6 assembly, GMP's C
-# code. Needs step 1 (scripts/build-netbsd.sh). Skips a package that is
+# code. Needs step 1 (scripts/build-toolchain.sh). Skips a package that is
 # already installed.
 #
-# Usage: scripts/build-deps.sh
+# Usage: scripts/build-libraries.sh
 #   BUILD=/path  build location (default: ~/airport-samba4-build)
 #   JOBS=n       parallel jobs (default: number of CPUs)
 
@@ -47,6 +47,7 @@ mkdir -p "$SRC" "$PREFIX"
 
 # unpack NAME ARCHIVE: a fresh source tree in $SRC/NAME, made the current directory.
 unpack() {
+    bash "$PROJECT/scripts/fetch-sources.sh" "deps/$2"
     rm -rf "${SRC:?}/$1"
     mkdir -p "$SRC/$1"
     tar -xf "$DL/$2" -C "$SRC/$1" --strip-components=1

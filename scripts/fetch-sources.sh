@@ -1,13 +1,15 @@
 #!/usr/bin/env bash
-# Prepare this directory for a build: download the source archives the build
-# needs into downloads/ and check each against its SHA-256 in SOURCES.
-# Archives already present and correct are left alone; missing or wrong ones
-# are (re)downloaded. Nothing is installed unless it matches SOURCES.
+# fetch-sources.sh -- download source archives into downloads/ and check
+# each against its SHA-256 in SOURCES. An archive already present and correct
+# is left alone; a missing or wrong one is downloaded again. Nothing is kept
+# unless it matches SOURCES. Each build step fetches the archives it needs,
+# when it builds; with no FILE, every archive is fetched.
 #
 # These are other projects' releases, so they are not kept in this repo.
 # Runs on macOS, Linux and NetBSD (bash 3.2 or later, curl or NetBSD's ftp).
 #
-# Usage: scripts/setup.sh
+# Usage: scripts/fetch-sources.sh [FILE...]   FILE: a path under downloads/,
+#                                             as SOURCES lists it
 #   DOWNLOADS=/path  where to put them (default: downloads/ in this repo)
 
 set -eu
@@ -17,10 +19,10 @@ if [ -d /usr/pkg/gnu/bin ]; then export PATH="/usr/pkg/gnu/bin:/usr/pkg/bin:$PAT
 
 PROJECT="$(cd "$(dirname "$0")/.." && pwd)"
 DOWNLOADS="${DOWNLOADS:-$PROJECT/downloads}"
-SAMBA_VERSION="$(sed 's/-[0-9]*$//' "$PROJECT/VERSION")"   # VERSION without the build number
+. "$PROJECT/scripts/samba-common.sh"   # SAMBA_VERSION, from SOURCES
 
 # path under downloads/   URL it comes from
-FILES=(
+ARCHIVES=(
     "netbsd-7.2/src.tgz       https://archive.netbsd.org/pub/NetBSD-archive/NetBSD-7.2/source/sets/src.tgz"
     "netbsd-7.2/gnusrc.tgz    https://archive.netbsd.org/pub/NetBSD-archive/NetBSD-7.2/source/sets/gnusrc.tgz"
     "netbsd-7.2/sharesrc.tgz  https://archive.netbsd.org/pub/NetBSD-archive/NetBSD-7.2/source/sets/sharesrc.tgz"
@@ -44,7 +46,16 @@ else
     actual() { openssl dgst -sha256 "$1" | sed 's/.*= //'; }
 fi
 
-fetch() {  # fetch URL DEST
+# The URL an archive comes from.
+url_of() {  # url_of PATH
+    local entry path url
+    for entry in "${ARCHIVES[@]}"; do
+        read -r path url <<< "$entry"
+        if [ "$path" = "$1" ]; then echo "$url"; return; fi
+    done
+}
+
+download() {  # download URL DEST
     if command -v curl >/dev/null 2>&1; then
         # Give up on a dead server (30 s to connect, under 1 KB/s for 60 s).
         curl -fL --retry 3 --connect-timeout 30 --speed-limit 1024 --speed-time 60 -o "$2" "$1"
@@ -53,25 +64,34 @@ fetch() {  # fetch URL DEST
     fi
 }
 
-failed=0
-for entry in "${FILES[@]}"; do
-    read -r path url <<< "$entry"
+# Make downloads/PATH the archive SOURCES lists: keep it if it is already
+# there and correct, else download it and check it.
+fetch_archive() {  # fetch_archive PATH
+    local path="$1" url want dest
+    url="$(url_of "$path")"
     want="$(expected "$path")"
-    [ -n "$want" ] || { echo "error: $path is not listed in SOURCES" >&2; exit 1; }
+    if [ -z "$url" ] || [ -z "$want" ]; then
+        echo "error: $path is not an archive SOURCES lists" >&2; return 1
+    fi
     dest="$DOWNLOADS/$path"
     if [ -f "$dest" ] && [ "$(actual "$dest")" = "$want" ]; then
-        echo "* $path: present"
-        continue
+        echo "* $path: present"; return 0
     fi
     echo "* $path: downloading"
     mkdir -p "$(dirname "$dest")"
-    if fetch "$url" "$dest.part" && [ "$(actual "$dest.part")" = "$want" ]; then
+    if download "$url" "$dest.part" && [ "$(actual "$dest.part")" = "$want" ]; then
         mv "$dest.part" "$dest"
         echo "  $path: OK"
     else
         rm -f "$dest.part"
         echo "error: $path: download failed or its SHA-256 does not match SOURCES" >&2
-        failed=1
+        return 1
     fi
-done
+}
+
+if [ $# = 0 ]; then
+    for entry in "${ARCHIVES[@]}"; do read -r path _ <<< "$entry"; set -- "$@" "$path"; done
+fi
+failed=0
+for path; do fetch_archive "$path" || failed=1; done
 exit $failed

@@ -14,14 +14,14 @@
 #
 # Usage: scripts/install.sh AIRPORT [SMBD]
 #   AIRPORT         the AirPort's address
-#   SMBD            the smbd to install (default: dist/smbd-VERSION, the one in this repo)
+#   SMBD            the smbd to install (default: the one dist/smbd-* in this repo)
 # It starts Samba straight away; it also starts at every boot.
 
 set -eu
 
 PROJECT="$(cd "$(dirname "$0")/.." && pwd)"
 AIRPORT="${1:?usage: scripts/install.sh AIRPORT [SMBD]}"
-SMBD="${2:-$PROJECT/dist/smbd-$(cat "$PROJECT/VERSION")}"
+SMBD="${2:-$(echo "$PROJECT"/dist/smbd-*)}"
 [ -f "$SMBD" ] || { echo "error: no smbd at $SMBD" >&2; exit 1; }
 
 WORK="$(mktemp -d)"

@@ -12,9 +12,9 @@ set -u
 PROJECT="$(cd "$(dirname "$0")/.." && pwd)"
 T="$(mktemp -d)"; trap 'rm -rf "$T"' EXIT
 mkdir "$T/bin" "$T/copied"
-# A copy of this repo whose VERSION names the smbd in its dist/.
+# A copy of this repo with one smbd in its dist/.
 mkdir -p "$T/proj/dist"; cp -R "$PROJECT/scripts" "$PROJECT/files" "$PROJECT/tests" "$T/proj/"
-echo 9.9.9-7 > "$T/proj/VERSION"; : > "$T/proj/dist/smbd-9.9.9-7"
+: > "$T/proj/dist/smbd-9.9.9-7"
 
 # Fake AirPort: answers install.sh's ssh commands from $T/dmesg and $T/mount.
 cat > "$T/bin/ssh" <<'STUB'

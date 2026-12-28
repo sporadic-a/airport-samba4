@@ -1,4 +1,4 @@
-# The source archives the build needs, with their SHA-256. scripts/setup.sh
+# The source archives the build needs, with their SHA-256. scripts/fetch-sources.sh
 # fetches them into downloads/ (which git ignores: they are other projects'
 # releases) and accepts a file only if it matches. Each value was recorded
 # after checking the archive against its project's signature or published

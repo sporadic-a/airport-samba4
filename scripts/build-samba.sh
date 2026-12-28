@@ -1,10 +1,10 @@
 #!/usr/bin/env bash
-# Step 4: cross-compile Samba's smbd (the version in VERSION) for the AirPort, following
+# Step 4: cross-compile Samba's smbd (the version SOURCES names) for the AirPort, following
 # TimeCapsuleSMB's build (build/_samba4x.sh, NetBSD 7 lane): its 63 patches
 # and overlay (patches/timecapsulesmb), its configure options and its
 # configure answers generated on a real NetBSD 6 device, a fully static smbd
 # with the fork-repair wrappers, and its checks on the result. Needs steps 1
-# and 3 (scripts/build-netbsd.sh, scripts/build-deps.sh). Runs on a NetBSD
+# and 3 (scripts/build-toolchain.sh, scripts/build-libraries.sh). Runs on a NetBSD
 # build host, as TimeCapsuleSMB's does.
 #
 # Output: $BUILD/samba-stage/smbd (with symbols) and smbd.stripped.
@@ -43,6 +43,7 @@ HOSTCC=/usr/pkg/gcc7/bin/gcc
 
 # shellcheck source=samba-common.sh
 . "$PROJECT/scripts/samba-common.sh"
+bash "$PROJECT/scripts/fetch-sources.sh" "samba/samba-$SAMBA_VERSION.tar.gz"
 samba_prepare
 # The fork-repair flags and the binary checks (TimeCapsuleSMB's).
 # shellcheck source=lib/data-segment-check.sh
@@ -84,11 +85,26 @@ TC_STATIC_LINKFLAGS="$TC_STATIC_LDFLAGS, '$WRAPPERS_OBJECT'"
 FINAL_LDFLAGS_LIST="'-Wl,-Bstatic', '-static', '-Wl,--gc-sections', '-Wl,-Map=$MAP_FILE', $LIBDIRS$(tc_fork_repair_waf_list)"
 FINAL_LINKFLAGS="$FINAL_LDFLAGS_LIST, '$WRAPPERS_OBJECT'"
 
+# compile_with_progress COMMAND...: run a waf build, all its output kept, with
+# a status line every 250 of the tasks it numbers ("[ 123/4567] ..."). This
+# script runs without pipefail, so COMMAND's own exit status is passed on.
+compile_with_progress() {
+    { "$@" 2>&1; echo $? > "$WORK/compile.exit"; } | awk '
+        { print }
+        /^\[ *[0-9]+\/[0-9]+\]/ {
+            split(substr($0, 2), part, "]"); split(part[1], count, "/")
+            n = count[1] + 0
+            if (n >= shown + 250) { shown = n - n % 250; printf "* compiling: %d of %d\n", shown, count[2] + 0; fflush() }
+        }'
+    return "$(cat "$WORK/compile.exit")"
+}
+
 # configure appends any question it has no answer for; keep the repo's copy.
 cp "$PROJECT/patches/timecapsulesmb/samba-cross-answers-netbsd7.txt" "$WORK/cross-answers.txt"
 
 cd "$SRC"
 rm -rf bin .lock-wscript
+echo "* configuring Samba"
 ./configure \
     --cross-compile --cross-answers="$WORK/cross-answers.txt" --hostcc="$HOSTCC" \
     --prefix=/usr/local/samba \
@@ -156,7 +172,9 @@ $CC $CPPFLAGS $CFLAGS -UTC_FORK_REPAIR $TC_FORK_REPAIR_WRAPPERS_CFLAGS \
     -c lib/replace/tc_fork_repair.c -o "$WRAPPERS_OBJECT"
 
 rm -f "$MAP_FILE" bin/default/source3/smbd/smbd
-samba_waf build -j "$JOBS" --targets=smbd/smbd
+echo "* compiling smbd"
+compile_with_progress samba_waf build -j "$JOBS" --targets=smbd/smbd
+echo "* checking smbd"
 
 # Checks, as TimeCapsuleSMB's before it stages smbd.
 SMBD=bin/default/source3/smbd/smbd

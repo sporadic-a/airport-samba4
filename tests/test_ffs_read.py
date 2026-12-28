@@ -1,5 +1,5 @@
 """Tests for tools/ffs_read.py, using small FFS images made with NetBSD's own
-makefs (nbmakefs from the cross toolchain, scripts/build-netbsd.sh)."""
+makefs (nbmakefs from the cross toolchain, scripts/build-toolchain.sh)."""
 
 import os
 import shutil
