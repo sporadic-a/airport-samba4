@@ -282,10 +282,10 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Set the cache folder
         run: echo "CACHE=$RUNNER_TEMP/cache" >> "$GITHUB_ENV"
-      - name: Free disk space on the runner
-        run: |
-          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache
-          df -h /
+      # (No disk space freed here: VM 2 needs only the ~1 GB image and a few
+      # GB of build, which the runner has; freeing it took 3 minutes.)
+      - name: Show the disk space
+        run: df -h /
       - name: Install QEMU, with KVM for the runner user
         run: bash .github/install-qemu.sh
 
