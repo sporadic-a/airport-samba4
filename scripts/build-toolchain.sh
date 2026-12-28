@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Step 1: build NetBSD 7.2's cross toolchain and target system (evbarm/earmv4)
-# on a case-sensitive local disk. NetBSD 7 is the oldest release that builds
+# Step 1: build NetBSD 7.2's cross toolchain, and its headers and libraries
+# for the target (evbarm/earmv4), on a case-sensitive local disk. NetBSD 7 is the oldest release that builds
 # ARM EABI, and its C library works on the AirPort's NetBSD 6 kernel with
 # TimeCapsuleSMB's Samba patches; NetBSD 10's did not (TimeCapsuleSMB DETAIL.md).
 #
@@ -94,7 +94,7 @@ magic_edit windows 'search/8192	[Version]' \
 # the source set so file(1)'s magic is rebuilt by this host's tools.
 find "$BUILD/usr/src/external/bsd/file/dist/magic" -type f -name '*.mgc' -delete 2>/dev/null || true
 cd "$BUILD/usr/src"
-./build.sh -U -u -N1 -j "$JOBS" \
+BUILD_SH=(./build.sh -U -u -N1 -j "$JOBS" \
     -m evbarm -a earmv4 \
     -O "$BUILD/obj" -T "$BUILD/tools" -D "$BUILD/destdir" \
     -V MKMAN=no -V MKDOC=no -V MKINFO=no -V MKHTML=no -V MKCATPAGES=no \
@@ -107,7 +107,16 @@ cd "$BUILD/usr/src"
     -V MKCTF=no -V MKDTRACE=no -V MKDTC=no -V MKFIRMWARE=no -V MKLVM=no \
     -V MKISCSI=no -V MKPERFUSE=no -V MKNPF=no -V MKPF=no -V MKIPFILTER=no \
     -V MKYP=no -V MKHESIOD=no -V MKSKEY=no -V MKUNBOUND=no -V MKPAM=no \
-    -V "CHECKFLIST_FLAGS=-m -e" -V NO_PTHREADS=1 \
-    tools distribution
+    -V "CHECKFLIST_FLAGS=-m -e" -V NO_PTHREADS=1)
+
+# Only what Samba is built with: the cross toolchain, then 7.2's headers and
+# libraries installed into destdir/, through the toolchain's own make
+# (nbmake-evbarm, which build.sh sets up with all the options above). Not
+# 7.2's programs (bin, sbin, usr.bin, ...), which a full "distribution"
+# would also build and smbd never uses.
+"${BUILD_SH[@]}" tools
+echo "* NetBSD 7.2's headers and libraries"
+"$BUILD/tools/bin/nbmake-evbarm" -j "$JOBS" obj
+"$BUILD/tools/bin/nbmake-evbarm" -j "$JOBS" do-distrib-dirs includes do-lib
 
 inputs > "$BUILD/.netbsd-inputs"   # what this toolchain was built from
