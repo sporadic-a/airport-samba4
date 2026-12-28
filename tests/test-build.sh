@@ -4,8 +4,8 @@
 # run and stop a "VM" whose disk is a folder here, saved as a tar of it) and
 # the two scripts that run inside NetBSD.
 #
-#   - a first build makes the build image (VM 1, every stage in order), then
-#     builds in it (VM 2);
+#   - a first build makes the build image (VM 1, every stage in order, given
+#     the source archives already downloaded here), then builds in it (VM 2);
 #   - "key" names the image; it changes with the packages, not with the
 #     Samba build script;
 #   - a second build boots the image it made, and VM 1 does not run again;
@@ -39,6 +39,10 @@ cat > "$T/proj/vm/run-in-netbsd.sh" <<'EOF'
 [ -f "$T/vm-running" ] || exit 2
 cd "$T/vmhome/in" && OUT="$T/vmhome/out" HOME="$T/vmhome" sh -c "$*"
 EOF
+cat > "$T/proj/vm/copy-into-netbsd.sh" <<'EOF'
+[ -f "$T/vm-running" ] || exit 2
+mkdir -p "$T/vmhome/in/$2" && cp -R "$1" "$T/vmhome/in/$2/"
+EOF
 cat > "$T/proj/vm/stop-netbsd.sh" <<'EOF'
 save=""; [ "$1" = --save-disk ] && { save="$2"; shift 2; }
 [ -f "$T/vm-running" ] || { [ -z "$save" ]; exit; }
@@ -53,6 +57,7 @@ B="$HOME/airport-samba4-build"; mkdir -p "$B/logs"
 echo "$1" >> "$B/logs/stages"
 rc=0
 if [ "$1" = toolchain ]; then
+    if [ -f downloads/netbsd-7.2/src.tgz ] && [ -f downloads/deps/gmp.tar.xz ]; then echo yes > "$B/logs/archives-given"; fi
     if [ "${FAIL_PREPARE:-}" = 1 ]; then rc=1; else mkdir -p "$B/tools"; fi
 fi
 cp -R "$B/logs" "$OUT/"
@@ -69,6 +74,10 @@ fi
 cp -R "$B/logs" "$OUT/"
 exit $rc
 EOF
+# Archives already downloaded here (git ignores downloads/).
+mkdir -p "$T/proj/downloads/netbsd-7.2" "$T/proj/downloads/deps"
+touch "$T/proj/downloads/netbsd-7.2/src.tgz" "$T/proj/downloads/deps/gmp.tar.xz"
+echo downloads/ > "$T/proj/.gitignore"
 (cd "$T/proj" && git init -q && git add -A)
 
 # build CACHE OUTDIR [FAIL] [FAIL_PREPARE]: one build.
@@ -85,6 +94,7 @@ build "$T/cache" "$T/out1"; rc=$?
 check "first build: smbd and logs back" '[ $rc = 0 ] && [ -f "$T/out1/smbd" ] && [ -d "$T/out1/logs" ]'
 check "first build: VM 1 made the image" '[ "$(images "$T/cache")" = 1 ] && [ "$(head -n 1 "$T/booted")" = official.img ]'
 check "first build: VM 2 booted it and found the toolchain" '[ "$(tail -n 1 "$T/booted")" != official.img ] && [ "$(cat "$T/out1/logs/given")" = yes ]'
+check "first build: VM 1 was given the archives already here" '[ "$(cat "$T/cache/build-image-$(key_now)-logs/archives-given" 2>/dev/null)" = yes ]'
 check "first build: VM 1 ran every stage, in order" '[ "$(tr "\n" " " < "$T/cache/build-image-$(key_now)-logs/stages")" = "scratch-disk packages toolchain libraries unmount-scratch-disk " ]'
 
 key="$(key_now)"

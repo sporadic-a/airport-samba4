@@ -45,6 +45,9 @@ on_scratch() {  # on_scratch DIR
 stage_scratch_disk() {
     sh "$PROJECT/scripts/mount-scratch-disk.sh" /scratch
     for dir in $THROWAWAY; do on_scratch "$dir"; done
+    # Archives already downloaded on the host can then be copied in, by the
+    # cloud user that owns this folder (scripts/prepare-build-image.sh).
+    chown "$(stat -f %u:%g "$PROJECT")" "$PROJECT/downloads"
 }
 
 stage_packages() {

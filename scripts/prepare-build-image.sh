@@ -16,6 +16,8 @@
 #   scripts/prepare-build-image.sh stage NAME  run one stage in it, in order:
 #       scratch-disk packages toolchain libraries unmount-scratch-disk
 #       (scripts/prepare-in-netbsd.sh says what each does)
+#   scripts/prepare-build-image.sh copy-downloads  after scratch-disk: copy
+#       the archives already in downloads/ in, if any
 #   scripts/prepare-build-image.sh finish      stop VM 1, saving its disk as
 #                                              the build image
 #   scripts/prepare-build-image.sh abort       stop VM 1 without saving it
@@ -64,6 +66,19 @@ start_vm1() {
     rm -rf "$in"
 }
 
+# The NetBSD 7.2 and library archives already downloaded here, if any, go
+# into VM 1 (onto its scratch disk, after the scratch-disk stage), so it need
+# not download them; it still checks each against SOURCES.
+copy_downloads() {
+    local d
+    for d in netbsd-7.2 deps; do
+        if [ -d "$PROJECT/downloads/$d" ]; then
+            echo "* copying downloads/$d in"
+            bash "$PROJECT/vm/copy-into-netbsd.sh" "$PROJECT/downloads/$d" downloads
+        fi
+    done
+}
+
 run_stage() {  # run_stage NAME
     echo "== $1"
     bash "$PROJECT/vm/run-in-netbsd.sh" sh scripts/prepare-in-netbsd.sh "$1"
@@ -92,6 +107,9 @@ make_image() {
     start_vm1 || { stop_vm1 discard || true; return 1; }
     for s in $STAGES; do
         run_stage "$s" || { echo "error: stage $s failed"; stop_vm1 discard || true; return 1; }
+        if [ "$s" = scratch-disk ]; then
+            copy_downloads || { echo "error: copying the archives in failed"; stop_vm1 discard || true; return 1; }
+        fi
     done
     stop_vm1 save
     echo "* made $(image_path)"
@@ -102,6 +120,7 @@ case "${1:-}" in
     path)   image_path ;;
     start)  start_vm1 ;;
     stage)  run_stage "${2:?usage: scripts/prepare-build-image.sh stage NAME}" ;;
+    copy-downloads) copy_downloads ;;
     finish) stop_vm1 save ;;
     abort)  stop_vm1 discard ;;
     "")
