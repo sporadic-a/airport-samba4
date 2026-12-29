@@ -7,12 +7,12 @@ The one build command, on your own computer and on GitHub, is
 
 | VM | Runs | Does |
 |---|---|---|
-| 1 (`scripts/prepare-build-image.sh`) | only when there is no build image for these files | boots NetBSD's official image, installs the build's packages, builds NetBSD 7.2's toolchain and the libraries, and saves its disk as the **build image**, `build-image-<key>.qcow2` |
+| 1 (`scripts/prepare-build-image.sh`) | only when there is no build image for these files | boots NetBSD's official image, installs the build's packages, builds NetBSD 7.2's toolchain, headers and libraries (not its programs) and the libraries Samba needs, and saves its disk as the **build image**, `build-image-<key>.qcow2` |
 | 2 (`scripts/build.sh`) | every build | boots the build image and builds Samba |
 
 The key is a hash of everything that goes into the build image, so VM 1
 runs again only when one of those changes. On Apple Silicon, VM 1 takes
-about 20 minutes and makes an image of about 900 MB; VM 2 takes about 5.
+about 10 minutes and makes an image of about 830 MB; VM 2 takes about 5.
 
 The scripts here run them:
 
