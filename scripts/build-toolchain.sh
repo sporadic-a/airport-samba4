@@ -114,9 +114,25 @@ BUILD_SH=(./build.sh -U -u -N1 -j "$JOBS" \
 # (nbmake-evbarm, which build.sh sets up with all the options above). Not
 # 7.2's programs (bin, sbin, usr.bin, ...), which a full "distribution"
 # would also build and smbd never uses.
+# The libraries: those smbd and build-libraries.sh link, those Samba's
+# configure finds (its "Checking for library" lines), and what they need.
+LIBRARIES="
+    lib/csu external/gpl3/gcc/lib/libgcc lib/libc lib/libm lib/libpthread
+    lib/libcrypt lib/libutil lib/libz lib/libresolv
+    external/bsd/elftoolchain/lib/libelf lib/libexecinfo
+    crypto/external/bsd/openssl/lib/libcrypto
+    lib/libbz2 external/public-domain/xz/lib external/bsd/libarchive/lib/libarchive
+    lib/libterminfo lib/libcurses lib/libform lib/libmenu"
+NBMAKE="$BUILD/tools/bin/nbmake-evbarm"
 "${BUILD_SH[@]}" tools
-echo "* NetBSD 7.2's headers and libraries"
-"$BUILD/tools/bin/nbmake-evbarm" -j "$JOBS" obj
-"$BUILD/tools/bin/nbmake-evbarm" -j "$JOBS" do-distrib-dirs includes do-lib
+echo "* NetBSD 7.2's headers"
+"$NBMAKE" -j "$JOBS" obj
+"$NBMAKE" -j "$JOBS" do-distrib-dirs includes
+for dir in $LIBRARIES; do
+    echo "* NetBSD 7.2's $(basename "$dir")"
+    "$NBMAKE" -C "$dir" -j "$JOBS" obj
+    "$NBMAKE" -C "$dir" -j "$JOBS" dependall
+    "$NBMAKE" -C "$dir" install
+done
 
 inputs > "$BUILD/.netbsd-inputs"   # what this toolchain was built from
