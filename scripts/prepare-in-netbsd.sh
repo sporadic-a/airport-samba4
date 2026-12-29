@@ -33,7 +33,7 @@ PACKAGES="$(sed 's/#.*//' "$PROJECT/scripts/build-packages.txt")"
 mkdir -p "$BUILD/logs"
 
 # The folders that fill with throwaway files, laid over with scratch folders.
-THROWAWAY="$PROJECT/downloads $BUILD/usr $BUILD/obj $BUILD/src /var/db/pkgin/cache"
+THROWAWAY="$PROJECT/downloads $BUILD/usr $BUILD/obj /var/db/pkgin/cache"
 
 # Lay a folder of the scratch disk over DIR (a null mount): what is written
 # there never reaches this disk.
@@ -45,6 +45,11 @@ on_scratch() {  # on_scratch DIR
 stage_scratch_disk() {
     sh "$PROJECT/scripts/mount-scratch-disk.sh" /scratch
     for dir in $THROWAWAY; do on_scratch "$dir"; done
+    # The libraries' source (build-libraries.sh) is on the scratch disk
+    # directly, through a symbolic link: through a null mount, make once
+    # failed to read one of its directories ("readdir .: Invalid argument").
+    mkdir -p /scratch/libraries-src
+    ln -sfn /scratch/libraries-src "$BUILD/src"
     # Archives already downloaded on the host can then be copied in, by the
     # cloud user that owns this folder (scripts/prepare-build-image.sh).
     chown "$(stat -f %u:%g "$PROJECT")" "$PROJECT/downloads"
@@ -77,6 +82,7 @@ stage_toolchain() { step toolchain build-toolchain.sh; }
 stage_libraries() { step libraries build-libraries.sh; }
 
 stage_unmount_scratch_disk() {
+    rm -f "$BUILD/src"
     for dir in $THROWAWAY; do umount "$dir"; done
     umount /scratch
     echo "* the toolchain and libraries are in $BUILD; the scratch disk is gone"
