@@ -2,7 +2,7 @@
 # it with the smbd in dist/. Run it with scripts/build.sh (on your computer)
 # or the build workflow (on GitHub), not by hand.
 #
-# README.md explains each fix that Linux needs.
+# Each fix that Linux needs is explained in its own file in linux-build/.
 
 FROM ubuntu:24.04 AS packages
 RUN apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \

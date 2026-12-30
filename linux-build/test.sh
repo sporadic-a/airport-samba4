@@ -3,7 +3,7 @@
 #   - platform/sitecustomize.py makes Python describe NetBSD 6, not Linux;
 #   - compare.sh tells identical files from different ones;
 #   - the files the Dockerfile copies exist.
-# The real test is the build itself (README.md).
+# The real test is the build itself (scripts/build.sh).
 #
 # Usage: linux-build/test.sh
 set -u

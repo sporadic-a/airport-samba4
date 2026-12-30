@@ -56,8 +56,8 @@ build it yourself to test a change before you commit it.
 
 Samba's cross build runs some of its tools on the build machine, against the
 target's headers and configure results. On Linux, a few of those leak the
-build machine into the result; `linux-build/` corrects them (its README
-explains each), and the result is the same `smbd`, byte for byte, as the
+build machine into the result; `linux-build/` corrects them (each fix is
+explained in its own file), and the result is the same `smbd`, byte for byte, as the
 NetBSD-hosted build that made `dist/smbd-4.25.4-1`.
 
 ### 0. What you need
