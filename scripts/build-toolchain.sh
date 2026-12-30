@@ -124,16 +124,18 @@ LIBRARIES="
     lib/libbz2 external/public-domain/xz/lib external/bsd/libarchive/lib/libarchive
     lib/libterminfo lib/libcurses lib/libform lib/libmenu"
 NBMAKE="$BUILD/tools/bin/nbmake-evbarm"
+echo "* NetBSD 7.2's tools ($(date +%H:%M:%S))"
 "${BUILD_SH[@]}" tools
-echo "* NetBSD 7.2's headers"
+echo "* NetBSD 7.2's headers ($(date +%H:%M:%S))"
 # (No "obj" for the whole source tree: each library below makes its own
 # object folders, and the headers need none.)
 "$NBMAKE" -j "$JOBS" do-distrib-dirs includes
 for dir in $LIBRARIES; do
-    echo "* NetBSD 7.2's $(basename "$dir")"
+    echo "* NetBSD 7.2's $(basename "$dir") ($(date +%H:%M:%S))"
     "$NBMAKE" -C "$dir" -j "$JOBS" obj
     "$NBMAKE" -C "$dir" -j "$JOBS" dependall
     "$NBMAKE" -C "$dir" install
 done
 
+echo "* NetBSD 7.2's toolchain, headers and libraries: done ($(date +%H:%M:%S))"
 inputs > "$BUILD/.netbsd-inputs"   # what this toolchain was built from

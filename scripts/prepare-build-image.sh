@@ -79,9 +79,13 @@ copy_downloads() {
     done
 }
 
+# Each stage shows when it started and how long it took.
 run_stage() {  # run_stage NAME
-    echo "== $1"
-    bash "$PROJECT/vm/run-in-netbsd.sh" sh scripts/prepare-in-netbsd.sh "$1"
+    local start=$SECONDS rc=0
+    echo "== $1 (started $(date +%H:%M:%S))"
+    bash "$PROJECT/vm/run-in-netbsd.sh" sh scripts/prepare-in-netbsd.sh "$1" || rc=$?
+    echo "* $1 took $(( (SECONDS - start) / 60 ))m$(( (SECONDS - start) % 60 ))s"
+    return $rc
 }
 
 # Stop VM 1; with "save", keep its disk as the build image. Its logs go next

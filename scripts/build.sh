@@ -47,9 +47,13 @@ start_vm2() {
     rm -rf "$in"
 }
 
+# Each stage shows when it started and how long it took.
 run_stage() {  # run_stage NAME
-    echo "== $1"
-    bash "$PROJECT/vm/run-in-netbsd.sh" sh scripts/build-in-netbsd.sh "$1"
+    local start=$SECONDS rc=0
+    echo "== $1 (started $(date +%H:%M:%S))"
+    bash "$PROJECT/vm/run-in-netbsd.sh" sh scripts/build-in-netbsd.sh "$1" || rc=$?
+    echo "* $1 took $(( (SECONDS - start) / 60 ))m$(( (SECONDS - start) % 60 ))s"
+    return $rc
 }
 
 # Stop VM 2 and bring back smbd and the logs. An earlier build's smbd and
@@ -81,6 +85,7 @@ case "${1:?usage: scripts/build.sh OUTDIR | start | stage NAME | finish OUTDIR}"
     *)
         rc=0
         build_all "$1" || rc=$?
+        echo "* the build took $(( SECONDS / 60 ))m$(( SECONDS % 60 ))s"
         if [ $rc = 0 ]; then
             echo "* built $1/smbd"
         else
