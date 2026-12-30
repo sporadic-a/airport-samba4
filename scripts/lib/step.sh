@@ -1,4 +1,4 @@
-# step NAME SCRIPT -- sourced by the scripts that run inside NetBSD; needs
+# step NAME SCRIPT -- sourced by linux-build/Dockerfile's build steps; needs
 # PROJECT and BUILD.
 #
 # Run one build step. All its output goes to its log; its status lines

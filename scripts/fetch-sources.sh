@@ -6,16 +6,13 @@
 # when it builds; with no FILE, every archive is fetched.
 #
 # These are other projects' releases, so they are not kept in this repo.
-# Runs on macOS, Linux and NetBSD (bash 3.2 or later, curl or NetBSD's ftp).
+# Runs on macOS and Linux (bash 3.2 or later, curl).
 #
 # Usage: scripts/fetch-sources.sh [FILE...]   FILE: a path under downloads/,
 #                                             as SOURCES lists it
 #   DOWNLOADS=/path  where to put them (default: downloads/ in this repo)
 
 set -eu
-
-# On a NetBSD host, use pkgsrc's unprefixed GNU tools when installed.
-if [ -d /usr/pkg/gnu/bin ]; then export PATH="/usr/pkg/gnu/bin:/usr/pkg/bin:$PATH"; fi
 
 PROJECT="$(cd "$(dirname "$0")/.." && pwd)"
 DOWNLOADS="${DOWNLOADS:-$PROJECT/downloads}"
@@ -36,14 +33,11 @@ ARCHIVES=(
 
 # expected PATH: its SHA-256 from SOURCES.
 expected() { sed -n "s|^\([0-9a-f]\{64\}\)  $1\$|\1|p" "$PROJECT/SOURCES"; }
-# SHA-256 of a file: sha256sum (Linux, NetBSD with coreutils), shasum
-# (macOS), or openssl.
+# SHA-256 of a file: sha256sum (Linux) or shasum (macOS).
 if command -v sha256sum >/dev/null 2>&1; then
     actual() { sha256sum "$1" | cut -d' ' -f1; }
-elif command -v shasum >/dev/null 2>&1; then
-    actual() { shasum -a 256 "$1" | cut -d' ' -f1; }
 else
-    actual() { openssl dgst -sha256 "$1" | sed 's/.*= //'; }
+    actual() { shasum -a 256 "$1" | cut -d' ' -f1; }
 fi
 
 # The URL an archive comes from.
@@ -55,13 +49,9 @@ url_of() {  # url_of PATH
     done
 }
 
+# Give up on a dead server (30 s to connect, under 1 KB/s for 60 s).
 download() {  # download URL DEST
-    if command -v curl >/dev/null 2>&1; then
-        # Give up on a dead server (30 s to connect, under 1 KB/s for 60 s).
-        curl -fL --retry 3 --connect-timeout 30 --speed-limit 1024 --speed-time 60 -o "$2" "$1"
-    else
-        ftp -q 60 -o "$2" "$1"    # NetBSD's ftp(1): http(s); -q: give up after 60 s stalled
-    fi
+    curl -fL --retry 3 --connect-timeout 30 --speed-limit 1024 --speed-time 60 -o "$2" "$1"
 }
 
 # Make downloads/PATH the archive SOURCES lists: keep it if it is already

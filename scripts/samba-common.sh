@@ -6,20 +6,15 @@ SAMBA_VERSION="$(sed -n 's|^[0-9a-f]*  samba/samba-\(.*\)\.tar\.gz$|\1|p' "$PROJ
 SAMBA_ARCHIVE="$PROJECT/downloads/samba/samba-$SAMBA_VERSION.tar.gz"
 TCSMB_PATCHES="$PROJECT/patches/timecapsulesmb/samba4x"
 
-# samba_prepare: unpack Samba and apply TimeCapsuleSMB's overlay and patch
-# series. Unpacks a fresh tree whenever the archive or any patch changed.
-# Parse::Yapp (for Samba's IDL compiler) comes from pkgsrc, as TimeCapsuleSMB.
+# samba_prepare: unpack a fresh Samba tree and apply TimeCapsuleSMB's overlay
+# and patch series. Parse::Yapp (for Samba's IDL compiler) comes from the
+# Dockerfile's packages.
 samba_prepare() {
-    local stamp="$SRC/.airport-samba4-prepared" want
-    want="$(sha256sum "$SAMBA_ARCHIVE" | cut -d' ' -f1) $(find "$PROJECT/patches" -type f -print0 | sort -z | xargs -0 sha256sum | sha256sum | cut -d' ' -f1)"
-    if [ "$(cat "$stamp" 2>/dev/null)" != "$want" ]; then
-        echo "* Unpacking Samba $SAMBA_VERSION into $SRC"
-        rm -rf "${SRC:?}"
-        mkdir -p "$SRC"
-        tar -xzf "$SAMBA_ARCHIVE" -C "$SRC" --strip-components=1
-        samba_apply_timecapsulesmb
-        echo "$want" > "$stamp"
-    fi
+    echo "* Unpacking Samba $SAMBA_VERSION into $SRC"
+    rm -rf "${SRC:?}"
+    mkdir -p "$SRC"
+    tar -xzf "$SAMBA_ARCHIVE" -C "$SRC" --strip-components=1
+    samba_apply_timecapsulesmb
 }
 
 # As TimeCapsuleSMB's patch_apply_series: copy overlay/ in (new files only),

@@ -9,13 +9,10 @@ RUN apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-ins
         gcc-9 g++-9 libc6-dev zlib1g-dev make m4 file bison flex libparse-yapp-perl git pkgconf \
         python3 gawk curl ca-certificates xz-utils bzip2 patch \
     && rm -rf /var/lib/apt/lists/*
-# The build scripts call the host compiler by pkgsrc's path; the libraries'
-# configure scripts look for cc.
-RUN mkdir -p /usr/pkg/gcc7/bin \
-    && ln -s /usr/bin/gcc-9 /usr/pkg/gcc7/bin/gcc \
-    && ln -s /usr/bin/g++-9 /usr/pkg/gcc7/bin/g++ \
-    && ln -s gcc-9 /usr/bin/cc
-# smbd contains the paths of its source files, so BUILD must be the VM's.
+# The libraries' configure scripts look for cc.
+RUN ln -s gcc-9 /usr/bin/cc
+# smbd contains the paths of its source files, so BUILD must stay the path
+# the released smbd was built in.
 ENV PROJECT=/project BUILD=/root/airport-samba4-build
 RUN mkdir -p "$BUILD/logs"
 WORKDIR /project
@@ -53,9 +50,9 @@ COPY scripts/build-samba.sh scripts/test-smbd.sh scripts/
 COPY linux-build/samba-host-gcc linux-build/linux-host.h linux-build/
 COPY linux-build/platform linux-build/platform
 RUN chmod +x linux-build/samba-host-gcc \
-    && ln -sf /project/linux-build/samba-host-gcc /usr/pkg/gcc7/bin/gcc \
     && . scripts/lib/step.sh \
-    && (export PYTHONPATH=/project/linux-build/platform; step samba build-samba.sh) \
+    && (export HOST_CC=/project/linux-build/samba-host-gcc PYTHONPATH=/project/linux-build/platform; \
+        step samba build-samba.sh) \
     && bash scripts/test-smbd.sh "$BUILD/samba-stage/smbd.stripped"
 
 # What the build brings back. A difference from dist/ is a result to look at,
