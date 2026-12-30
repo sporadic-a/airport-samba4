@@ -1,10 +1,8 @@
-# Build smbd in a Linux container instead of the NetBSD 10 VMs, with the same
-# build scripts, and compare it with the smbd in dist/. In the repo's root:
+# Build smbd in a Linux container, with the repo's build scripts, and compare
+# it with the smbd in dist/. Run it with scripts/build.sh (on your computer)
+# or the build workflow (on GitHub), not by hand.
 #
-#   docker build -f linux-build/Dockerfile --output out/linux .
-#
-# README.md explains each fix that Linux needs. This needs BuildKit, which is
-# Docker's default builder.
+# README.md explains each fix that Linux needs.
 
 FROM ubuntu:24.04 AS packages
 RUN apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
