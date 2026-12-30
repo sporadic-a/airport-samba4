@@ -1,24 +1,19 @@
-# Build, test and release smbd. The build is two stages, as on your own
-# computer (scripts/build.sh), each its own job here:
+# Build, test and release smbd. The build runs in a Linux container
+# (linux-build/Dockerfile): NetBSD 7.2's cross toolchain and libraries, then
+# Samba, with the same build scripts as on your own computer.
 #
-#   build-netbsd10-dev-image  VM 1: NetBSD's official image with the build's
-#                             packages, NetBSD 7.2's toolchain and the
-#                             libraries (scripts/prepare-build-image.sh).
-#                             Runs only when there is no stored image for
-#                             these files.
-#   build-smbd                VM 2: boots that image and builds Samba
-#                             (scripts/build.sh), then uploads smbd and
-#                             attests that this workflow built it.
-#   test-smbd                 tests the smbd build-smbd made.
+#   build-smbd   builds smbd in the container, with each stage (packages,
+#                toolchain, libraries, Samba) cached by GitHub, compares it
+#                with the smbd in dist/, then uploads it and attests that this
+#                workflow built it.
+#   test-smbd    tests the smbd build-smbd made.
 #
 #   Pull request to main, from a branch in this repo:
-#     check-scripts, plan, then build-netbsd10-dev-image, build-smbd and
-#     test-smbd only if it changes what goes into smbd.
+#     check-scripts, plan, then build-smbd and test-smbd only if it changes
+#     what goes into smbd.
 #   Commit on main that changes what goes into smbd, or run by hand:
-#     build-netbsd10-dev-image  if there is no stored build image for these files;
-#     store-netbsd10-dev-image  store the build image it made (see below);
 #     build-smbd   if a release is due and no merged pull request built
-#                  exactly these files (or to test a new build image);
+#                  exactly these files;
 #     release      only when SOURCES changed, or run by hand: the merged pull
 #                  request's tested smbd (or this run's), as v<samba>-<build>
 #                  with smbd-<samba>-<build> and its SHA-256. The Samba
@@ -27,18 +22,9 @@
 #                  Run by hand to retry, or to release a change not in SOURCES.
 #   Pull requests from forks are ignored.
 #
-# The build image changes rarely, so it is stored as build-image-<key>.qcow2
-# on the pre-release "build-images", which is storage, not a release of smbd.
-# Only runs on main store one, and GitHub attests it; a build uses a stored
-# image only if that attestation says this workflow made it on main, so a
-# pull request can never supply one. A pull request that changes what goes
-# into the image makes its own; the run on main after it is merged makes
-# and stores it.
-#
-# GitHub has no NetBSD runners: vm/start-netbsd.sh boots NetBSD under
-# QEMU/KVM on the Linux runner, in the background. Each stage inside NetBSD
-# is then its own step, one SSH call into the running VM
-# (vm/run-in-netbsd.sh), and vm/stop-netbsd.sh stops it.
+# The container's stages are kept in GitHub's Actions cache. A run on main
+# uses only caches made on main; a pull request can also use main's, and its
+# own are kept for its branch only.
 
 name: build
 
@@ -53,14 +39,8 @@ on:
       - "scripts/**"
       - "tools/**"
       - "tests/test_*"
-      - vm/start-netbsd.sh
-      - vm/run-in-netbsd.sh
-      - vm/stop-netbsd.sh
-      - vm/vm-common.sh
-      - vm/fetch-image.sh
-      - vm/cloud-metadata.py
+      - "linux-build/**"
       - .github/workflows/build.yml
-      - .github/install-qemu.sh
   workflow_dispatch:
 
 # A newer commit replaces a run still going for an older one.
@@ -72,8 +52,8 @@ permissions:
   contents: read
 
 jobs:
-  # The build scripts' own checks, with stand-ins (seconds, no VM), so a
-  # broken script fails the run before any VM starts.
+  # The build scripts' own checks, with stand-ins (seconds), so a broken
+  # script fails the run before the build starts.
   check-scripts:
     if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
     runs-on: ubuntu-latest
@@ -84,13 +64,13 @@ jobs:
           bash tests/test-version.sh
           bash tests/test-install.sh
           bash tests/test-build.sh
-          bash tests/test-cloud-metadata.sh
           bash tests/test-build-toolchain.sh
           bash tests/test-fetch-sources.sh
           bash tests/test-smbd-checks.sh
+          bash linux-build/test.sh
 
-  # Which stages are needed? Is the build image stored, does this change
-  # need a build, and on main: is a release due, is there a tested smbd?
+  # Does this change need a build, and on main: is a release due, is there
+  # a tested smbd?
   plan:
     needs: check-scripts
     runs-on: ubuntu-latest
@@ -102,8 +82,6 @@ jobs:
       GH_TOKEN: ${{ github.token }}
     outputs:
       build: ${{ steps.plan.outputs.build }}
-      make_image: ${{ steps.plan.outputs.make_image }}
-      image_file: ${{ steps.plan.outputs.image_file }}
       release: ${{ steps.plan.outputs.release }}
       run: ${{ steps.plan.outputs.run }}
     steps:
@@ -115,27 +93,14 @@ jobs:
           BASE: ${{ github.event.pull_request.base.sha }}
           BEFORE: ${{ github.event.before }}
         run: |
-          # Is the build image for these files stored?
-          image="build-image-$(bash scripts/prepare-build-image.sh key).qcow2"
-          stored=false
-          if gh release view build-images --json assets --jq '.assets[].name' 2>/dev/null |
-                  grep -qx "$image"; then
-              stored=true
-          fi
-          echo "image_file=$image" >> "$GITHUB_OUTPUT"
-          echo "$image: stored=$stored"
-
           if [ "$GITHUB_EVENT_NAME" = pull_request ]; then
               # Build only if the pull request changes what the build reads.
               changed="$(git diff --name-only "$BASE" HEAD |
-                  grep -E '^(SOURCES$|patches/|scripts/|tools/|tests/test_|vm/(start-netbsd\.sh|run-in-netbsd\.sh|stop-netbsd\.sh|vm-common\.sh|fetch-image\.sh|cloud-metadata\.py)$|\.github/(workflows/build\.yml|install-qemu\.sh)$)' |
+                  grep -E '^(SOURCES$|patches/|scripts/|tools/|tests/test_|linux-build/|\.github/workflows/build\.yml$)' |
                   grep -vx 'scripts/install\.sh' || true)"
               if [ -n "$changed" ]; then build=true
               else build=false; echo "nothing that goes into smbd changed"; fi
-              make_image=false
-              if [ $build = true ] && [ $stored = false ]; then make_image=true; fi
               echo "build=$build" >> "$GITHUB_OUTPUT"
-              echo "make_image=$make_image" >> "$GITHUB_OUTPUT"
               exit 0
           fi
 
@@ -170,152 +135,38 @@ jobs:
           fi
           echo "run=$run" >> "$GITHUB_OUTPUT"
 
-          # Make and store the image if it is missing; build smbd if a release
-          # needs one, or to check a new image works.
-          make_image=false; build=false
-          if [ $stored = false ]; then
-              echo "$image is not stored; making it"; make_image=true; build=true
-          elif [ $release = true ] && [ -z "$run" ]; then
+          # Build smbd if a release needs one.
+          build=false
+          if [ $release = true ] && [ -z "$run" ]; then
               echo "no tested smbd for these files; building it"; build=true
           elif [ -n "$run" ]; then
               echo "using the smbd pull request #$pr built and tested (run $run)"
           fi
-          echo "make_image=$make_image" >> "$GITHUB_OUTPUT"
           echo "build=$build" >> "$GITHUB_OUTPUT"
 
-  # VM 1: make the build image, and hand it on as an artifact.
-  build-netbsd10-dev-image:
-    needs: plan
-    if: needs.plan.outputs.make_image == 'true'
-    runs-on: ubuntu-latest
-    timeout-minutes: 360
-    env:
-      MEM_MB: 8192
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - name: Set the cache folder
-        run: echo "CACHE=$RUNNER_TEMP/cache" >> "$GITHUB_ENV"
-      - name: Show the disk space
-        run: df -h /
-      - name: Install QEMU, with KVM for the runner user
-        run: bash .github/install-qemu.sh
-      # VM 1, a stage a step: each step is one SSH call into the running VM.
-      - name: Start VM 1 (NetBSD's official image)
-        run: bash scripts/prepare-build-image.sh start
-      - name: Mount the scratch disk
-        run: bash scripts/prepare-build-image.sh stage scratch-disk
-      - name: Install the packages
-        run: bash scripts/prepare-build-image.sh stage packages
-      - name: Build NetBSD 7.2's toolchain
-        run: bash scripts/prepare-build-image.sh stage toolchain
-      - name: Build the libraries
-        run: bash scripts/prepare-build-image.sh stage libraries
-      - name: Unmount the scratch disk
-        run: bash scripts/prepare-build-image.sh stage unmount-scratch-disk
-      - name: Stop VM 1 and save its disk as the image
-        run: bash scripts/prepare-build-image.sh finish
-      - name: Stop VM 1, after a failure
-        if: failure()
-        run: bash scripts/prepare-build-image.sh abort
-      - name: Upload the VM 1 logs
-        if: always()
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: build-image-logs
-          path: ${{ runner.temp }}/cache/build-image-*-logs/
-          if-no-files-found: ignore
-      - name: Hand on the build image
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: build-netbsd10-dev-image
-          path: ${{ runner.temp }}/cache/build-image-*.qcow2
-          retention-days: 1
-          compression-level: 0     # already compressed
-
-  # On main only: attest the build image and store it on the "build-images"
-  # pre-release, for later builds.
-  store-netbsd10-dev-image:
-    needs: build-netbsd10-dev-image
-    if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
-    runs-on: ubuntu-latest
-    permissions:
-      contents: write       # the pre-release and its files
-      id-token: write       # sign the build image attestation
-      attestations: write
-    env:
-      GH_TOKEN: ${{ github.token }}
-      GH_REPO: ${{ github.repository }}
-    steps:
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          name: build-netbsd10-dev-image
-          path: image/
-      - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
-        with:
-          subject-path: image/build-image-*.qcow2
-      - name: Store it on the build-images pre-release
-        run: |
-          gh release view build-images >/dev/null 2>&1 ||
-              gh release create build-images --prerelease --target "$GITHUB_SHA" --title "Build images (not a release)" \
-                  --notes "Storage for the build workflow: NetBSD build images (NetBSD's official image with the build's packages, NetBSD 7.2's toolchain and the libraries), as build-image-<key>.qcow2. Not a release of smbd; see the other releases."
-          gh release upload build-images image/build-image-*.qcow2 --clobber
-
-  # VM 2: build smbd in the build image, from build-netbsd10-dev-image or the
-  # pre-release.
+  # Build smbd in the Linux container, and bring back smbd and the logs.
   build-smbd:
-    needs: [plan, build-netbsd10-dev-image]
-    if: >-
-      always() && needs.plan.result == 'success' && needs.plan.outputs.build == 'true' &&
-      (needs.build-netbsd10-dev-image.result == 'success' || needs.build-netbsd10-dev-image.result == 'skipped')
+    needs: plan
+    if: needs.plan.outputs.build == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 120
     permissions:
-      contents: read        # download a stored build image
+      contents: read
       id-token: write       # sign the build attestation
       attestations: write
-    env:
-      GH_TOKEN: ${{ github.token }}
-      MEM_MB: 8192
-      IMAGE_FILE: ${{ needs.plan.outputs.image_file }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - name: Set the cache folder
-        run: echo "CACHE=$RUNNER_TEMP/cache" >> "$GITHUB_ENV"
-      - name: Show the disk space
-        run: df -h /
-      - name: Install QEMU, with KVM for the runner user
-        run: bash .github/install-qemu.sh
-
-      # The image build-netbsd10-dev-image just made, if it ran; else the stored one, if
-      # this workflow made and attested it on main.
-      - name: Get the build image made by build-netbsd10-dev-image
-        if: needs.build-netbsd10-dev-image.result == 'success'
-        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+      - name: Build smbd
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
-          name: build-netbsd10-dev-image
-          path: ${{ runner.temp }}/cache/
-      - name: Get the stored build image
-        if: needs.build-netbsd10-dev-image.result == 'skipped'
-        run: |
-          mkdir -p "$CACHE"
-          gh release download build-images --pattern "$IMAGE_FILE" --dir "$CACHE"
-          gh attestation verify "$CACHE/$IMAGE_FILE" --repo "$GITHUB_REPOSITORY" \
-              --cert-identity "https://github.com/$GITHUB_REPOSITORY/.github/workflows/build.yml@refs/heads/main"
-      - name: Check the build image is there
-        run: |
-          [ -f "$CACHE/$IMAGE_FILE" ] || { echo "error: no $IMAGE_FILE"; exit 1; }
-          ls -l "$CACHE/$IMAGE_FILE"
-
-      # VM 2, a stage a step: each step is one SSH call into the running VM.
-      - name: Start VM 2 (the build image)
-        run: bash scripts/build.sh start
-      - name: Build Samba
-        run: bash scripts/build.sh stage samba
-      - name: Run the unit tests
-        run: bash scripts/build.sh stage unit-tests
-      - name: Stop VM 2 and bring back smbd and the logs
-        if: always()
-        run: bash scripts/build.sh finish out
+          context: .
+          file: linux-build/Dockerfile
+          outputs: type=local,dest=out
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+      - name: Compare smbd with the released ones
+        run: cat out/comparison.txt
 
       - name: Upload smbd and the build logs
         if: always()

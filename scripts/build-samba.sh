@@ -4,24 +4,22 @@
 # and overlay (patches/timecapsulesmb), its configure options and its
 # configure answers generated on a real NetBSD 6 device, a fully static smbd
 # with the fork-repair wrappers, and its checks on the result. Needs steps 1
-# and 3 (scripts/build-toolchain.sh, scripts/build-libraries.sh). Runs on a NetBSD
-# build host, as TimeCapsuleSMB's does.
+# and 3 (scripts/build-toolchain.sh, scripts/build-libraries.sh). Runs in
+# the build container (linux-build/Dockerfile).
 #
 # Output: $BUILD/samba-stage/smbd (with symbols) and smbd.stripped.
 #
 # Usage: scripts/build-samba.sh
 #   BUILD=/path  build location (default: ~/airport-samba4-build)
 #   JOBS=n       parallel jobs (default: number of CPUs)
+#   HOST_CC      compiler for Samba's build-time tools (default: gcc-9; the
+#                Dockerfile sets linux-build/samba-host-gcc)
 
 # No pipefail, as TimeCapsuleSMB (set -eu): its helpers in lib/ pipe into
 # awk/grep that exit at the first match, and the writer's SIGPIPE must not
 # count as a failure (with pipefail it did, and "if ... | grep -q" could
 # also miss a match).
 set -eu
-
-# On a NetBSD build host, use pkgsrc's unprefixed GNU tools (make, sed, tar,
-# sha256sum, nproc, ...) so the rest of this script runs as on Linux.
-if [ -d /usr/pkg/gnu/bin ]; then export PATH="/usr/pkg/gnu/bin:/usr/pkg/bin:$PATH"; fi
 
 PROJECT="$(cd "$(dirname "$0")/.." && pwd)"
 BUILD="${BUILD:-$HOME/airport-samba4-build}"
@@ -37,9 +35,8 @@ STAGE="$BUILD/samba-stage"
 MAP_FILE="$WORK/smbd.map"
 mkdir -p "$WORK" "$STAGE"
 
-# Host compiler for Samba's build-time tools: pkgsrc's GCC 7, as
-# TimeCapsuleSMB (--hostcc=$HOST_CC, build/env.sh).
-HOSTCC=/usr/pkg/gcc7/bin/gcc
+# Host compiler for Samba's build-time tools (--hostcc).
+HOSTCC="${HOST_CC:-gcc-9}"
 
 # shellcheck source=samba-common.sh
 . "$PROJECT/scripts/samba-common.sh"

@@ -3,18 +3,13 @@
 # the AirPort: GMP -> nettle -> libtasn1 -> GnuTLS, at the versions and with
 # the options TimeCapsuleSMB uses (its build/_samba4x.sh): no threads (GnuTLS
 # patched, patches/timecapsulesmb/gnutls), nettle's ARMv6 assembly, GMP's C
-# code. Needs step 1 (scripts/build-toolchain.sh). Skips a package that is
-# already installed.
+# code. Needs step 1 (scripts/build-toolchain.sh).
 #
 # Usage: scripts/build-libraries.sh
 #   BUILD=/path  build location (default: ~/airport-samba4-build)
 #   JOBS=n       parallel jobs (default: number of CPUs)
 
 set -euo pipefail
-
-# On a NetBSD build host, use pkgsrc's unprefixed GNU tools (make, sed, tar,
-# sha256sum, nproc, ...) so the rest of this script runs as on Linux.
-if [ -d /usr/pkg/gnu/bin ]; then export PATH="/usr/pkg/gnu/bin:/usr/pkg/bin:$PATH"; fi
 
 PROJECT="$(cd "$(dirname "$0")/.." && pwd)"
 DL="$PROJECT/downloads/deps"
@@ -54,14 +49,10 @@ unpack() {
     cd "$SRC/$1"
 }
 
-# build NAME ARCHIVE INSTALLED_FILE CONFIGURE_ARGS...
+# build NAME ARCHIVE CONFIGURE_ARGS...
 build() {
-    local name="$1" archive="$2" installed="$3"
-    shift 3
-    if [ -e "$PREFIX/$installed" ]; then
-        echo "* $name: already installed"
-        return
-    fi
+    local name="$1" archive="$2"
+    shift 2
     echo "* $name: building"
     unpack "$name" "$archive"
     ./configure "${CONFIGURE_HOST[@]}" --prefix="$PREFIX" \
@@ -70,52 +61,44 @@ build() {
     make install
 }
 
-build gmp gmp-6.3.0.tar.xz lib/libgmp.a \
+build gmp gmp-6.3.0.tar.xz \
     --disable-assembly
 
-if [ -e "$PREFIX/lib/libnettle.a" ]; then
-    echo "* nettle: already installed"
-else
-    echo "* nettle: building"
-    unpack nettle nettle-3.10.1.tar.gz
-    ./configure "${NETTLE_HOST[@]}" --prefix="$PREFIX" \
-        --enable-static --disable-shared --disable-documentation \
-        "${NETTLE_ASM[@]}"
-    # configure links the assembly it chose into the build directory; only
-    # nettle's ARMv6 set has a SHA-256 routine. Without it the build would
-    # quietly use the C code.
-    if [ ! -e sha256-compress-n.asm ]; then
-        echo "error: nettle did not select its ARMv6 assembly" >&2
-        exit 1
-    fi
-    make -j "$JOBS"
-    make install
+echo "* nettle: building"
+unpack nettle nettle-3.10.1.tar.gz
+./configure "${NETTLE_HOST[@]}" --prefix="$PREFIX" \
+    --enable-static --disable-shared --disable-documentation \
+    "${NETTLE_ASM[@]}"
+# configure links the assembly it chose into the build directory; only
+# nettle's ARMv6 set has a SHA-256 routine. Without it the build would
+# quietly use the C code.
+if [ ! -e sha256-compress-n.asm ]; then
+    echo "error: nettle did not select its ARMv6 assembly" >&2
+    exit 1
 fi
+make -j "$JOBS"
+make install
 
-build libtasn1 libtasn1-4.20.0.tar.gz lib/libtasn1.a \
+build libtasn1 libtasn1-4.20.0.tar.gz \
     --disable-doc
 
-if [ -e "$PREFIX/lib/libgnutls.a" ]; then
-    echo "* gnutls: already installed"
-else
-    echo "* gnutls: building"
-    unpack gnutls gnutls-3.8.5.tar.xz
-    while IFS= read -r patch; do
-        case "$patch" in ''|\#*) continue ;; esac
-        patch="${patch%%|*}"
-        echo "  applying $patch"
-        git apply --check "$PROJECT/patches/timecapsulesmb/gnutls/$patch"
-        git apply "$PROJECT/patches/timecapsulesmb/gnutls/$patch"
-    done < "$PROJECT/patches/timecapsulesmb/gnutls/series"
-    ./configure "${CONFIGURE_HOST[@]}" --prefix="$PREFIX" \
-        --enable-static --disable-shared \
-        --disable-doc --disable-tools --disable-tests --disable-cxx \
-        --disable-nls --without-p11-kit --without-idn --without-tpm \
-        --without-zlib --without-brotli --without-zstd \
-        --with-included-unistring
-    make -j "$JOBS"
-    make install
-fi
+echo "* gnutls: building"
+unpack gnutls gnutls-3.8.5.tar.xz
+while IFS= read -r patch; do
+    case "$patch" in ''|\#*) continue ;; esac
+    patch="${patch%%|*}"
+    echo "  applying $patch"
+    git apply --check "$PROJECT/patches/timecapsulesmb/gnutls/$patch"
+    git apply "$PROJECT/patches/timecapsulesmb/gnutls/$patch"
+done < "$PROJECT/patches/timecapsulesmb/gnutls/series"
+./configure "${CONFIGURE_HOST[@]}" --prefix="$PREFIX" \
+    --enable-static --disable-shared \
+    --disable-doc --disable-tools --disable-tests --disable-cxx \
+    --disable-nls --without-p11-kit --without-idn --without-tpm \
+    --without-zlib --without-brotli --without-zstd \
+    --with-included-unistring
+make -j "$JOBS"
+make install
 
 # Everything here is static-only, so make plain "pkg-config --libs" give the
 # full static link line (Samba's build doesn't ask for --static): promote

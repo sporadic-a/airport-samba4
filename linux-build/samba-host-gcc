@@ -1,0 +1,8 @@
+#!/bin/sh
+# Host compiler for Samba (HOSTCC in scripts/build-samba.sh): the build-time
+# tools, which Samba compiles with -D_SAMBA_HOSTCC_, get config.h corrected
+# for Linux (linux-host.h). HOST_GCC is the real compiler (default: gcc-9).
+case " $* " in
+*" -D_SAMBA_HOSTCC_ "*) exec "${HOST_GCC:-gcc-9}" -D_GNU_SOURCE -include "$(dirname "$(readlink -f "$0")")/linux-host.h" "$@" ;;
+esac
+exec "${HOST_GCC:-gcc-9}" "$@"

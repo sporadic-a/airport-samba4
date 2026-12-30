@@ -1,53 +1,20 @@
 #!/usr/bin/env bash
 # Step 1: build NetBSD 7.2's cross toolchain, and its headers and libraries
-# for the target (evbarm/earmv4), on a case-sensitive local disk. NetBSD 7 is the oldest release that builds
-# ARM EABI, and its C library works on the AirPort's NetBSD 6 kernel with
-# TimeCapsuleSMB's Samba patches; NetBSD 10's did not (TimeCapsuleSMB DETAIL.md).
-#
-# Safe to rerun: build.sh -u continues where it
-# left off instead of starting again. A toolchain already built from the same
-# inputs (NetBSD's source sets in SOURCES and this script), recorded in
-# $BUILD/.netbsd-inputs, is not built again; the build workflow restores one
-# so from its cache.
+# for the target (evbarm/earmv4), in NetBSD 7.2's sources unpacked in
+# $BUILD/usr/src (linux-build/Dockerfile unpacks them). NetBSD 7 is the
+# oldest release that builds ARM EABI, and its C library works on the
+# AirPort's NetBSD 6 kernel with TimeCapsuleSMB's Samba patches; NetBSD 10's
+# did not (TimeCapsuleSMB DETAIL.md).
 #
 # Usage: scripts/build-toolchain.sh
-#   BUILD=/path  build location (default: ~/airport-samba4-build); must be on a
-#                case-sensitive filesystem
-#   JOBS=n       parallel jobs (default: number of CPUs)
+#   BUILD=/path         build location (default: ~/airport-samba4-build)
+#   JOBS=n              parallel jobs (default: number of CPUs)
+#   HOST_CC, HOST_CXX   the build machine's compiler (default: gcc-9, g++-9)
 
 set -euo pipefail
 
-PROJECT="$(cd "$(dirname "$0")/.." && pwd)"
-SETS="$PROJECT/downloads/netbsd-7.2"
 BUILD="${BUILD:-$HOME/airport-samba4-build}"
-JOBS="${JOBS:-$(nproc 2>/dev/null || sysctl -n hw.ncpu)}"
-
-mkdir -p "$BUILD"
-
-inputs() { grep ' netbsd-7\.2/' "$PROJECT/SOURCES"; cat "$0"; }
-if [ -d "$BUILD/tools" ] && [ -d "$BUILD/destdir" ] &&
-   inputs | cmp -s - "$BUILD/.netbsd-inputs"; then
-    echo "* NetBSD 7.2 toolchain and system already built from these inputs"
-    exit 0
-fi
-
-# NetBSD's build output can contain names that differ only in case.
-touch "$BUILD/CaseTest"
-if [ -e "$BUILD/casetest" ]; then
-    rm -f "$BUILD/CaseTest"
-    echo "error: $BUILD is on a case-insensitive filesystem" >&2
-    exit 1
-fi
-rm -f "$BUILD/CaseTest"
-
-if [ ! -x "$BUILD/usr/src/build.sh" ]; then
-    bash "$PROJECT/scripts/fetch-sources.sh" \
-        netbsd-7.2/src.tgz netbsd-7.2/gnusrc.tgz netbsd-7.2/sharesrc.tgz netbsd-7.2/syssrc.tgz
-    echo "* Unpacking NetBSD 7.2 sources into $BUILD"
-    for set in src gnusrc sharesrc syssrc; do
-        tar -xzf "$SETS/$set.tgz" -C "$BUILD"
-    done
-fi
+JOBS="${JOBS:-$(nproc)}"
 
 # Samba only needs the toolchain, headers and static libraries, so leave out:
 # manuals, docs, profiling and debug libraries, tests, games (BUILD_games is
@@ -61,10 +28,10 @@ fi
 # BIND hard-coded Kerberos support and failed to build without it.
 # Options this NetBSD version doesn't know are ignored.
 #
-# Host compiler and flags as TimeCapsuleSMB (build/env.sh): pkgsrc's GCC 7,
-# since NetBSD 10's base GCC is too new for NetBSD 7's host tools.
-# NO_PTHREADS=1 as TimeCapsuleSMB sets it.
-export HOST_CC=/usr/pkg/gcc7/bin/gcc HOST_CXX=/usr/pkg/gcc7/bin/g++
+# Host compiler flags as TimeCapsuleSMB (build/env.sh). Its compiler is
+# pkgsrc's GCC 7; GCC 9 builds NetBSD 7.2's host tools too, and newer ones
+# are not tested. NO_PTHREADS=1 as TimeCapsuleSMB sets it.
+export HOST_CC="${HOST_CC:-gcc-9}" HOST_CXX="${HOST_CXX:-g++-9}"
 export HOST_CFLAGS="-O -fcommon -fgnu89-inline"
 export HOST_CXXFLAGS="-O -fcommon -fgnu89-inline"
 export HOST_CPPFLAGS="-D__GNUC_GNU_INLINE__ -D__STDC_WANT_LIB_EXT1__=1"
@@ -138,4 +105,3 @@ for dir in $LIBRARIES; do
 done
 
 echo "* NetBSD 7.2's toolchain, headers and libraries: done ($(date +%H:%M:%S))"
-inputs > "$BUILD/.netbsd-inputs"   # what this toolchain was built from
