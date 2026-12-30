@@ -131,7 +131,7 @@ echo "* NetBSD 7.2's headers ($(date +%H:%M:%S))"
 # object folders, and the headers need none.)
 "$NBMAKE" -j "$JOBS" do-distrib-dirs includes
 for dir in $LIBRARIES; do
-    echo "* NetBSD 7.2's $(basename "$dir") ($(date +%H:%M:%S))"
+    echo "* NetBSD 7.2's $dir ($(date +%H:%M:%S))"
     "$NBMAKE" -C "$dir" -j "$JOBS" obj
     "$NBMAKE" -C "$dir" -j "$JOBS" dependall
     "$NBMAKE" -C "$dir" install
