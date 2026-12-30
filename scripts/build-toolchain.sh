@@ -126,7 +126,8 @@ LIBRARIES="
 NBMAKE="$BUILD/tools/bin/nbmake-evbarm"
 "${BUILD_SH[@]}" tools
 echo "* NetBSD 7.2's headers"
-"$NBMAKE" -j "$JOBS" obj
+# (No "obj" for the whole source tree: each library below makes its own
+# object folders, and the headers need none.)
 "$NBMAKE" -j "$JOBS" do-distrib-dirs includes
 for dir in $LIBRARIES; do
     echo "* NetBSD 7.2's $(basename "$dir")"
