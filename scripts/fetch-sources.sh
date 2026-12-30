@@ -20,10 +20,10 @@ DOWNLOADS="${DOWNLOADS:-$PROJECT/downloads}"
 
 # path under downloads/   URL it comes from
 ARCHIVES=(
-    "netbsd-7.2/src.tgz       https://archive.netbsd.org/pub/NetBSD-archive/NetBSD-7.2/source/sets/src.tgz"
-    "netbsd-7.2/gnusrc.tgz    https://archive.netbsd.org/pub/NetBSD-archive/NetBSD-7.2/source/sets/gnusrc.tgz"
-    "netbsd-7.2/sharesrc.tgz  https://archive.netbsd.org/pub/NetBSD-archive/NetBSD-7.2/source/sets/sharesrc.tgz"
-    "netbsd-7.2/syssrc.tgz    https://archive.netbsd.org/pub/NetBSD-archive/NetBSD-7.2/source/sets/syssrc.tgz"
+    "netbsd-9.5/src.tgz       https://cdn.netbsd.org/pub/NetBSD/NetBSD-9.5/source/sets/src.tgz"
+    "netbsd-9.5/gnusrc.tgz    https://cdn.netbsd.org/pub/NetBSD/NetBSD-9.5/source/sets/gnusrc.tgz"
+    "netbsd-9.5/sharesrc.tgz  https://cdn.netbsd.org/pub/NetBSD/NetBSD-9.5/source/sets/sharesrc.tgz"
+    "netbsd-9.5/syssrc.tgz    https://cdn.netbsd.org/pub/NetBSD/NetBSD-9.5/source/sets/syssrc.tgz"
     "samba/samba-$SAMBA_VERSION.tar.gz     https://download.samba.org/pub/samba/stable/samba-$SAMBA_VERSION.tar.gz"
     "deps/gmp-6.3.0.tar.xz         https://ftp.gnu.org/gnu/gmp/gmp-6.3.0.tar.xz"
     "deps/nettle-3.10.1.tar.gz     https://ftp.gnu.org/gnu/nettle/nettle-3.10.1.tar.gz"

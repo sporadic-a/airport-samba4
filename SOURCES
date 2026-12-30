@@ -4,13 +4,13 @@
 # after checking the archive against its project's signature or published
 # checksum. Check by hand with:  cd downloads && sha256sum -c ../SOURCES
 
-# NetBSD 7.2 (the cross toolchain and sysroot, as TimeCapsuleSMB):
-# https://archive.netbsd.org/pub/NetBSD-archive/NetBSD-7.2/source/sets/
+# NetBSD 9.5 (the cross toolchain and sysroot):
+# https://cdn.netbsd.org/pub/NetBSD/NetBSD-9.5/source/sets/
 # (matched NetBSD's published SHA512 file)
-8cb3af2278debf19d44ab69db65161367a7f462205c093dabcb219f4852d3829  netbsd-7.2/src.tgz
-dd980dd1dfce2de0746da47011b43efbd909db02b4647be8321fec4972ed3736  netbsd-7.2/gnusrc.tgz
-db8f7d112686348f7c46ead6104575a8dedabd484c772e1cd6706787b8ad9f20  netbsd-7.2/sharesrc.tgz
-9fa37c947f35be6f71517b6ae2a7bd310b1d7fe79cfe8f8803c29ce29d67eb9a  netbsd-7.2/syssrc.tgz
+9afe1406cf49afbbf6ad77b650cfcbb62e649d7d3c7a4daab9b59f25235dadf3  netbsd-9.5/src.tgz
+60a0a290e7a475f3cac6571fe011b17afeef3bf727138dae264db35e2f1213ff  netbsd-9.5/gnusrc.tgz
+4741307211f5db59054c2cdd2c704556f37faeea9aaa379df07d025d19c783cc  netbsd-9.5/sharesrc.tgz
+a847b8c42f54c2d18961f119999669a9059275af1de94a2c225b0efa78a023be  netbsd-9.5/syssrc.tgz
 
 # Samba 4.25.4: https://download.samba.org/pub/samba/stable/ (GPG, samba-pubkey.asc)
 1a9e4545100e412e5404879689e07be8d9ded2b9675745984dbe115ec3e61355  samba/samba-4.25.4.tar.gz
@@ -24,7 +24,7 @@ b0fcdd7fc0cdea6e80dcf1dd85ba794af0d5b4a57e26397eee3bc193272d9132  deps/nettle-3.
 92e0e3bd4c02d4aeee76036b2ddd83f0c732ba4cda5cb71d583272b23587a76c  deps/libtasn1-4.20.0.tar.gz
 66269a2cfe0e1c2dabec87bdbbd8ab656f396edd9a40dd006978e003cfa52bfc  deps/gnutls-3.8.5.tar.xz
 
-# zlib 1.4, in place of NetBSD 7.2's zlib 1.2.3, for its security fixes:
+# zlib 1.4, in place of NetBSD's own zlib (9.5: 1.2.10), for its security fixes:
 # https://github.com/madler/zlib/releases/tag/v1.4 (the same file as
 # zlib.net's, with zlib.net's published SHA-256; its GPG signature was not
 # checked).

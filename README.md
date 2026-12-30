@@ -49,9 +49,9 @@ delete the folder to turn it off again.
 
 The build runs in a **Linux container** (Ubuntu 24.04, from
 `linux-build/Dockerfile`). In it, the build first cross-compiles NetBSD
-**7.2**'s toolchain and system libraries (the AirPort's NetBSD 6(ish) kernel
-will run NetBSD 7's ARM binaries), then the libraries Samba needs, then
-`smbd`. GitHub runs the same Dockerfile for releases (see "Releases" below);
+**9.5**'s toolchain and system libraries, then the libraries Samba needs, then
+`smbd`. (The AirPort's NetBSD 6(ish) kernel runs NetBSD 7.2's ARM binaries;
+NetBSD 9.5's are not tested on an AirPort yet.) GitHub runs the same Dockerfile for releases (see "Releases" below);
 build it yourself to test a change before you commit it.
 
 Samba's cross build runs some of its tools on the build machine, against the
@@ -81,8 +81,8 @@ and the build logs in `out/logs/`. Docker keeps each stage, so a second
 build starts at the first stage whose files changed:
 
 1. **packages:** Ubuntu's packages for the build;
-2. **toolchain:** `scripts/build-toolchain.sh`, NetBSD 7.2's cross toolchain
-   and system libraries (evbarm/earmv4), from NetBSD 7.2's source sets
+2. **toolchain:** `scripts/build-toolchain.sh`, NetBSD 9.5's cross toolchain
+   and system libraries (evbarm/earmv4), from NetBSD 9.5's source sets
    (about 330 MB);
 3. **libraries:** `scripts/build-libraries.sh`, zlib, GMP, nettle, libtasn1
    and GnuTLS as static ARM libraries;
@@ -175,8 +175,15 @@ accepting whatever is newest:
    for it.
 4. Commit: GitHub builds, tests and releases it (see "Releases").
 
-NetBSD 7.2 stays: it is what TimeCapsuleSMB's patches and configure answers
-target. NetBSD 10's libraries fail on the AirPort; 8 and 9 are untested.
+This build uses NetBSD 9.5, for the fixes in its C library since NetBSD
+7.2. The Samba patches and configure answers in `patches/` target NetBSD 7.2, whose
+libraries work on the AirPort; NetBSD 10's fail there, and NetBSD 9.5's are
+not tested on an AirPort yet. NetBSD 10 adds kernel calls that NetBSD 6 does
+not have (for example `__statvfs190`); `build-samba.sh` checks that `smbd`
+uses none of the calls NetBSD 9 adds. NetBSD 9.5's libc also brings
+thread-local storage, which NetBSD 7.2's static libc could not run: the build
+uses libc's older malloc (`HAVE_JEMALLOC=100`) and a stand-in for `exit()`'s
+C++ `thread_local` hook, so that `smbd` still has none.
 
 ## How the scripts on the AirPort work
 

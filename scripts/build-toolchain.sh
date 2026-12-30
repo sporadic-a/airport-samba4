@@ -1,10 +1,11 @@
 #!/usr/bin/env bash
-# Step 1: build NetBSD 7.2's cross toolchain, and its headers and libraries
-# for the target (evbarm/earmv4), in NetBSD 7.2's sources unpacked in
-# $BUILD/usr/src (linux-build/Dockerfile unpacks them). NetBSD 7 is the
-# oldest release that builds ARM EABI, and its C library works on the
-# AirPort's NetBSD 6 kernel with TimeCapsuleSMB's Samba patches; NetBSD 10's
-# did not (TimeCapsuleSMB DETAIL.md).
+# Step 1: build NetBSD 9.5's cross toolchain, and its headers and libraries
+# for the target (evbarm/earmv4), in NetBSD 9.5's sources unpacked in
+# $BUILD/usr/src (linux-build/Dockerfile unpacks them). NetBSD 7.2's C
+# library works on the AirPort's NetBSD 6 kernel with the Samba patches in
+# patches/, and NetBSD 10's did not (TimeCapsuleSMB DETAIL.md). NetBSD 9.5's
+# is not tested on an AirPort yet: build-samba.sh checks that smbd calls none
+# of the kernel functions that NetBSD 9 has and NetBSD 6 does not.
 #
 # Usage: scripts/build-toolchain.sh
 #   BUILD=/path         build location (default: ~/airport-samba4-build)
@@ -29,8 +30,10 @@ JOBS="${JOBS:-$(nproc)}"
 # Options this NetBSD version doesn't know are ignored.
 #
 # Host compiler flags as TimeCapsuleSMB (build/env.sh). Its compiler is
-# pkgsrc's GCC 7; GCC 9 builds NetBSD 7.2's host tools too, and newer ones
-# are not tested. NO_PTHREADS=1 as TimeCapsuleSMB sets it.
+# pkgsrc's GCC 7; GCC 9 builds NetBSD's host tools too, and newer ones
+# are not tested. NO_PTHREADS=1 as TimeCapsuleSMB sets it. HAVE_JEMALLOC=100:
+# libc's older malloc, the one NetBSD 7.2 has; NetBSD 9.5's newer jemalloc
+# keeps its state in thread-local storage, which the AirPort may not run.
 export HOST_CC="${HOST_CC:-gcc-9}" HOST_CXX="${HOST_CXX:-g++-9}"
 export HOST_CFLAGS="-O -fcommon -fgnu89-inline"
 export HOST_CXXFLAGS="-O -fcommon -fgnu89-inline"
@@ -39,24 +42,6 @@ export HOST_CPPFLAGS="-D__GNUC_GNU_INLINE__ -D__STDC_WANT_LIB_EXT1__=1"
 # and a few files get installed that the lists don't expect for this option
 # mix (e.g. libgcc_eh.a, npf.boot.conf). CHECKFLIST_FLAGS="-m -e" makes the
 # final file-list check accept both missing and extra files.
-# TimeCapsuleSMB's NetBSD 7 file(1) magic compatibility patches
-# (build/_download_sdk.sh): a few regex entries that the host's regex library
-# rejects when the tools build compiles magic.mgc. Each edit runs only while
-# its line is still the original regex, so reruns are safe.
-MAGDIR="$BUILD/usr/src/external/bsd/file/dist/magic/magdir"
-magic_edit() {  # magic_edit FILE MARKER AWK_PROGRAM
-    if ! grep -qF -- "$2" "$MAGDIR/$1"; then
-        awk "$3" "$MAGDIR/$1" > "$MAGDIR/$1.new" && mv "$MAGDIR/$1.new" "$MAGDIR/$1"
-        grep -qF -- "$2" "$MAGDIR/$1" || { echo "error: magic patch for $1 failed" >&2; exit 1; }
-    fi
-}
-magic_edit commands 'search/4096	BEGIN{' \
-    'NR==59{$0="0\tsearch/4096\tBEGIN{\tawk script text"} {print}'
-magic_edit python 'search/4096	def ' \
-    'NR==38{$0="0\tsearch/4096\t import \tPython script text executable"} NR==59{$0=">&0\tsearch/4096\texcept:\tPython script text executable"} NR==65{$0="0\tsearch/4096\tdef \tPython script text executable"} NR==66{next} {print}'
-magic_edit windows 'search/8192	[Version]' \
-    'NR==163{$0="0\tsearch/8192\t[Version]\tWindows setup text"} {print}'
-
 # As TimeCapsuleSMB's clean_magic_cache: drop compiled magic files shipped in
 # the source set so file(1)'s magic is rebuilt by this host's tools.
 find "$BUILD/usr/src/external/bsd/file/dist/magic" -type f -name '*.mgc' -delete 2>/dev/null || true
@@ -74,34 +59,36 @@ BUILD_SH=(./build.sh -U -u -N1 -j "$JOBS" \
     -V MKCTF=no -V MKDTRACE=no -V MKDTC=no -V MKFIRMWARE=no -V MKLVM=no \
     -V MKISCSI=no -V MKPERFUSE=no -V MKNPF=no -V MKPF=no -V MKIPFILTER=no \
     -V MKYP=no -V MKHESIOD=no -V MKSKEY=no -V MKUNBOUND=no -V MKPAM=no \
-    -V "CHECKFLIST_FLAGS=-m -e" -V NO_PTHREADS=1)
+    -V "CHECKFLIST_FLAGS=-m -e" -V NO_PTHREADS=1 -V HAVE_JEMALLOC=100)
 
-# Only what Samba is built with: the cross toolchain, then 7.2's headers and
+# Only what Samba is built with: the cross toolchain, then 9.5's headers and
 # libraries installed into destdir/, through the toolchain's own make
 # (nbmake-evbarm, which build.sh sets up with all the options above). Not
-# 7.2's programs (bin, sbin, usr.bin, ...), which a full "distribution"
+# 9.5's programs (bin, sbin, usr.bin, ...), which a full "distribution"
 # would also build and smbd never uses.
 # The libraries: those smbd and build-libraries.sh link, those Samba's
-# configure finds (its "Checking for library" lines), and what they need.
+# configure finds (its "Checking for library" lines), and what they need
+# (NetBSD 9.5's libarchive also needs libexpat).
 LIBRARIES="
     lib/csu external/gpl3/gcc/lib/libgcc lib/libc lib/libm lib/libpthread
     lib/libcrypt lib/libutil lib/libz lib/libresolv
     external/bsd/elftoolchain/lib/libelf lib/libexecinfo
     crypto/external/bsd/openssl/lib/libcrypto
-    lib/libbz2 external/public-domain/xz/lib external/bsd/libarchive/lib/libarchive
+    lib/libbz2 external/public-domain/xz/lib external/mit/expat/lib/libexpat
+    external/bsd/libarchive/lib/libarchive
     lib/libterminfo lib/libcurses lib/libform lib/libmenu"
 NBMAKE="$BUILD/tools/bin/nbmake-evbarm"
-echo "* NetBSD 7.2's tools ($(date +%H:%M:%S))"
+echo "* NetBSD 9.5's tools ($(date +%H:%M:%S))"
 "${BUILD_SH[@]}" tools
-echo "* NetBSD 7.2's headers ($(date +%H:%M:%S))"
+echo "* NetBSD 9.5's headers ($(date +%H:%M:%S))"
 # (No "obj" for the whole source tree: each library below makes its own
 # object folders, and the headers need none.)
 "$NBMAKE" -j "$JOBS" do-distrib-dirs includes
 for dir in $LIBRARIES; do
-    echo "* NetBSD 7.2's $dir ($(date +%H:%M:%S))"
+    echo "* NetBSD 9.5's $dir ($(date +%H:%M:%S))"
     "$NBMAKE" -C "$dir" -j "$JOBS" obj
     "$NBMAKE" -C "$dir" -j "$JOBS" dependall
     "$NBMAKE" -C "$dir" install
 done
 
-echo "* NetBSD 7.2's toolchain, headers and libraries: done ($(date +%H:%M:%S))"
+echo "* NetBSD 9.5's toolchain, headers and libraries: done ($(date +%H:%M:%S))"

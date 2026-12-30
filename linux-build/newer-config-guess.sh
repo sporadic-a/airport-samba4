@@ -1,5 +1,5 @@
 #!/bin/bash
-# newer-config-guess.sh SRC: give NetBSD 7.2's older GNU packages GCC's
+# newer-config-guess.sh SRC: give NetBSD's older GNU packages GCC's
 # config.guess and config.sub (same source tree), which know aarch64 Linux.
 set -eu
 cd "$1"

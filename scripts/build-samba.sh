@@ -80,7 +80,8 @@ SHARED_LDFLAGS_LIST="$LIBDIRS"
 TC_STATIC_LDFLAGS="'-Wl,-Bstatic', '-static', '-Wl,--gc-sections', $LIBDIRS$(tc_fork_repair_waf_list)"
 TC_STATIC_LINKFLAGS="$TC_STATIC_LDFLAGS, '$WRAPPERS_OBJECT'"
 FINAL_LDFLAGS_LIST="'-Wl,-Bstatic', '-static', '-Wl,--gc-sections', '-Wl,-Map=$MAP_FILE', $LIBDIRS$(tc_fork_repair_waf_list)"
-FINAL_LINKFLAGS="$FINAL_LDFLAGS_LIST, '$WRAPPERS_OBJECT'"
+NO_THREAD_ATEXIT_OBJECT="$WORK/no-thread-atexit.o"
+FINAL_LINKFLAGS="$FINAL_LDFLAGS_LIST, '$WRAPPERS_OBJECT', '$NO_THREAD_ATEXIT_OBJECT'"
 
 # compile_with_progress COMMAND...: run a waf build, all its output kept, with
 # a status line every 250 of the tasks it numbers ("[ 123/4567] ..."). This
@@ -98,9 +99,19 @@ compile_with_progress() {
 
 # configure appends any question it has no answer for; keep the repo's copy.
 cp "$PROJECT/patches/timecapsulesmb/samba-cross-answers-netbsd7.txt" "$WORK/cross-answers.txt"
+# NetBSD 9.5's headers have realtime signals, which NetBSD 7.2's did not, so
+# configure asks two more questions. Their values are NetBSD 9.5's
+# <sys/signal.h>, not recorded on a device (whose NSIG, above, is 64).
+cat >> "$WORK/cross-answers.txt" <<'EOF'
+Checking value of SIGRTMAX: "63"
+Checking value of SIGRTMIN: "33"
+EOF
 
 cd "$SRC"
 rm -rf bin .lock-wscript
+# --without-libarchive: only smbclient's tar mode uses it, and Samba's check
+# links a test shared library, which fails against NetBSD 9.5's static libc
+# (its thread-local storage cannot go in a shared object).
 echo "* configuring Samba"
 ./configure \
     --cross-compile --cross-answers="$WORK/cross-answers.txt" --hostcc="$HOSTCC" \
@@ -110,7 +121,7 @@ echo "* configuring Samba"
     --without-ldap --without-json --without-gettext --without-pam \
     --disable-cups --disable-iprint --without-winbind --without-utmp \
     --without-syslog --without-quotas --disable-pthreadpool \
-    --disable-tdb-mutex-locking --disable-pthread \
+    --disable-tdb-mutex-locking --disable-pthread --without-libarchive \
     --nonshared-binary=smbd/smbd \
     --with-static-modules=vfs_catia,vfs_fruit,vfs_streams_xattr,vfs_xattr_tdb,vfs_acl_xattr,vfs_aio_fork
 
@@ -153,8 +164,10 @@ for path in sys.argv[1:]:
         text = pattern.sub(lambda m: line, text) if pattern.search(text) else text + line + "\n"
     open(path, "w").write(text)
 EOF
-for flag in "'-fstack-protector'" "-D_FORTIFY_SOURCE="; do
-    grep -q "^EXTRA_CFLAGS = .*$flag" bin/c4che/*.py ||
+# (NetBSD 9.5's GCC 7 gets -fstack-protector-strong; NetBSD 7.2's GCC 4.8 got
+# -fstack-protector.)
+for flag in "'-fstack-protector(-strong)?'" "-D_FORTIFY_SOURCE="; do
+    grep -qE "^EXTRA_CFLAGS = .*$flag" bin/c4che/*.py ||
         { echo "error: configure did not enable $flag" >&2; exit 1; }
 done
 for header in bin/default/include/config.h bin/default/source3/include/config.h \
@@ -167,6 +180,16 @@ done
 
 $CC $CPPFLAGS $CFLAGS -UTC_FORK_REPAIR $TC_FORK_REPAIR_WRAPPERS_CFLAGS \
     -c lib/replace/tc_fork_repair.c -o "$WRAPPERS_OBJECT"
+# NetBSD 9.5's exit() runs C++ thread_local destructors, through these two
+# symbols, from a list libc keeps in thread-local storage (which the AirPort
+# may not run). smbd is C and has none, so link a stand-in that keeps no
+# list; libc's copy then stays out, and smbd has no thread-local storage.
+cat > "$WORK/no-thread-atexit.c" <<'EOF'
+#include <stdbool.h>
+bool __cxa_thread_atexit_used = false;
+void __cxa_thread_run_atexit(void) {}
+EOF
+$CC $CFLAGS -c "$WORK/no-thread-atexit.c" -o "$NO_THREAD_ATEXIT_OBJECT"
 
 rm -f "$MAP_FILE" bin/default/source3/smbd/smbd
 echo "* compiling smbd"
@@ -182,7 +205,15 @@ grep -qE '^OUTPUT\(.*source3/smbd/smbd([[:space:]]|\))' "$MAP_FILE" ||
 if grep -qF libpthread.a "$MAP_FILE"; then
     echo "error: smbd links libpthread.a" >&2; exit 1
 fi
-# zlib must be build-libraries.sh's, not NetBSD 7.2's old one in the sysroot.
+# The AirPort runs a NetBSD 6 kernel: smbd must call none of the kernel
+# functions NetBSD 9 adds after 6 (sys/kern/syscalls.master), so it must link
+# none of libc's stubs for them.
+NEW_CALLS='_ksem_timedwait|recvmmsg|sendmmsg|clock_nanosleep|___lwp_park60|posix_fallocate|fdiscard|getsockopt2|_sched_protect|wait6|clock_getcpuclockid2'
+if grep -oE "libc\.a\(($NEW_CALLS)\.o\)" "$MAP_FILE" | sort -u | grep .; then
+    echo "error: smbd calls kernel functions the AirPort's NetBSD 6 kernel lacks" >&2; exit 1
+fi
+echo "$SMBD: no kernel calls newer than NetBSD 6"
+# zlib must be build-libraries.sh's, not NetBSD's older one in the sysroot.
 if grep -qF "$SYSROOT/usr/lib/libz.a(" "$MAP_FILE" || ! grep -qF "$DEPS/lib/libz.a(" "$MAP_FILE"; then
     echo "error: smbd does not link zlib from $DEPS" >&2; exit 1
 fi

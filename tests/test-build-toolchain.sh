@@ -13,18 +13,14 @@ fail=0
 
 # Unpacked sources: it names each library by its full folder (xz's folder
 # ends in a plain "lib"). Stand-ins for NetBSD's build.sh and nbmake do
-# nothing; the magic files already have their edits.
+# nothing.
 mkdir -p "$T/build/usr/src" "$T/build/tools/bin"
 for f in build.sh ../../tools/bin/nbmake-evbarm; do
     printf '#!/bin/sh\nexit 0\n' > "$T/build/usr/src/$f"; chmod 755 "$T/build/usr/src/$f"
 done
-M="$T/build/usr/src/external/bsd/file/dist/magic/magdir"; mkdir -p "$M"
-printf '0\tsearch/4096\tBEGIN{\n' > "$M/commands"
-printf '0\tsearch/4096\tdef \n' > "$M/python"
-printf '0\tsearch/8192\t[Version]\n' > "$M/windows"
 out="$(run)"; rc=$?
-if [ $rc -eq 0 ] && printf '%s' "$out" | grep -q "^\* NetBSD 7.2's external/public-domain/xz/lib (" &&
-   printf '%s' "$out" | grep -q "^\* NetBSD 7.2's lib/libc ("; then
+if [ $rc -eq 0 ] && printf '%s' "$out" | grep -q "^\* NetBSD 9.5's external/public-domain/xz/lib (" &&
+   printf '%s' "$out" | grep -q "^\* NetBSD 9.5's lib/libc ("; then
     echo "ok   (names each library by its folder)"
 else echo "FAIL (library names): exit $rc: $out"; fail=1; fi
 

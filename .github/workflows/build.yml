@@ -1,5 +1,5 @@
 # Build, test and release smbd. The build runs in a Linux container
-# (linux-build/Dockerfile): NetBSD 7.2's cross toolchain and libraries, then
+# (linux-build/Dockerfile): NetBSD 9.5's cross toolchain and libraries, then
 # Samba, with the same build scripts as on your own computer.
 #
 #   build-smbd   builds smbd in the container, with each stage (packages,

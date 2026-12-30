@@ -20,16 +20,16 @@ COPY SOURCES ./
 COPY scripts/lib/step.sh scripts/lib/
 COPY scripts/fetch-sources.sh scripts/samba-common.sh scripts/
 
-# NetBSD 7.2's cross toolchain, headers and libraries. The sources are
+# NetBSD 9.5's cross toolchain, headers and libraries. The sources are
 # unpacked first, to fix their config.guess files. Each step removes what the
 # later ones do not need: archives, sources and object files.
 FROM packages AS toolchain
 COPY scripts/build-toolchain.sh scripts/
 COPY linux-build/newer-config-guess.sh linux-build/
-RUN bash scripts/fetch-sources.sh netbsd-7.2/src.tgz netbsd-7.2/gnusrc.tgz \
-        netbsd-7.2/sharesrc.tgz netbsd-7.2/syssrc.tgz \
+RUN bash scripts/fetch-sources.sh netbsd-9.5/src.tgz netbsd-9.5/gnusrc.tgz \
+        netbsd-9.5/sharesrc.tgz netbsd-9.5/syssrc.tgz \
     && for set in src gnusrc sharesrc syssrc; do \
-           tar -xzf "downloads/netbsd-7.2/$set.tgz" -C "$BUILD" || exit 1; \
+           tar -xzf "downloads/netbsd-9.5/$set.tgz" -C "$BUILD" || exit 1; \
        done \
     && bash linux-build/newer-config-guess.sh "$BUILD/usr/src" \
     && . scripts/lib/step.sh && step toolchain build-toolchain.sh \

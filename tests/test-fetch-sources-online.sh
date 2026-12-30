@@ -11,8 +11,8 @@ PROJECT="$(cd "$(dirname "$0")/.." && pwd)"
 SRC="$(cd "${1:?usage: tests/test-fetch-sources-online.sh EXISTING_DOWNLOADS_DIR}" && pwd)"
 SAMBA="$(sed -n 's|^[0-9a-f]*  \(samba/samba-.*\.tar\.gz\)$|\1|p' "$PROJECT/SOURCES")"
 T="$(mktemp -d)"; trap 'rm -rf "$T"' EXIT
-mkdir -p "$T/dl/netbsd-7.2" "$T/dl/samba" "$T/dl/deps"
-for f in netbsd-7.2/src.tgz netbsd-7.2/gnusrc.tgz netbsd-7.2/sharesrc.tgz netbsd-7.2/syssrc.tgz \
+mkdir -p "$T/dl/netbsd-9.5" "$T/dl/samba" "$T/dl/deps"
+for f in netbsd-9.5/src.tgz netbsd-9.5/gnusrc.tgz netbsd-9.5/sharesrc.tgz netbsd-9.5/syssrc.tgz \
          "$SAMBA" deps/nettle-3.10.1.tar.gz deps/gnutls-3.8.5.tar.xz; do
     ln "$SRC/$f" "$T/dl/$f" 2>/dev/null || cp "$SRC/$f" "$T/dl/$f"
 done

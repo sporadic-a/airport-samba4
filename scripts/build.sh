@@ -5,7 +5,7 @@
 #   scripts/build.sh OUTDIR   build; bring back OUTDIR/smbd,
 #                             OUTDIR/comparison.txt and OUTDIR/logs/
 #
-# Builds linux-build/Dockerfile: NetBSD 7.2's cross toolchain and libraries,
+# Builds linux-build/Dockerfile: NetBSD 9.5's cross toolchain and libraries,
 # then Samba, in a Linux container. Docker keeps each stage, so a second build
 # starts at the first stage whose files changed. Then scripts/test-smbd.sh
 # tests the result, as the build workflow does.

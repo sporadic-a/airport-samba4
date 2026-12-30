@@ -3,8 +3,8 @@
 # the AirPort: GMP -> nettle -> libtasn1 -> GnuTLS, at the versions and with
 # the options TimeCapsuleSMB uses (its build/_samba4x.sh): no threads (GnuTLS
 # patched, patches/timecapsulesmb/gnutls), nettle's ARMv6 assembly, GMP's C
-# code. Also zlib 1.4, in place of NetBSD 7.2's zlib 1.2.3 (its known security
-# holes are fixed in 1.2.9, 1.2.12 and later). Needs step 1
+# code. Also zlib 1.4, in place of NetBSD 9.5's zlib 1.2.10 (which still has
+# CVE-2018-25032, fixed in 1.2.12, and holes fixed later). Needs step 1
 # (scripts/build-toolchain.sh).
 #
 # Usage: scripts/build-libraries.sh
@@ -19,7 +19,7 @@ BUILD="${BUILD:-$HOME/airport-samba4-build}"
 JOBS="${JOBS:-$(nproc)}"
 
 TRIPLE=armv4--netbsdelf-eabi
-HOST_ALIAS=armv4-unknown-netbsd7.2
+HOST_ALIAS=armv4-unknown-netbsd9.5
 SYSROOT="$BUILD/destdir"
 
 PREFIX="$BUILD/deps"
