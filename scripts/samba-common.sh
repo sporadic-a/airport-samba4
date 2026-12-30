@@ -1,7 +1,8 @@
 # Shared setup for build-samba.sh; source it after setting PROJECT, BUILD and
 # SRC (where to unpack Samba).
 
-SAMBA_VERSION="$(sed 's/-[0-9]*$//' "$PROJECT/VERSION")"   # VERSION without the build number
+# The Samba version: from the Samba archive SOURCES names, the one place it is set.
+SAMBA_VERSION="$(sed -n 's|^[0-9a-f]*  samba/samba-\(.*\)\.tar\.gz$|\1|p' "$PROJECT/SOURCES")"
 SAMBA_ARCHIVE="$PROJECT/downloads/samba/samba-$SAMBA_VERSION.tar.gz"
 TCSMB_PATCHES="$PROJECT/patches/timecapsulesmb/samba4x"
 

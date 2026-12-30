@@ -1,15 +1,15 @@
 #!/usr/bin/env bash
-# Test scripts/setup.sh against a scratch downloads folder: one archive
+# Test scripts/fetch-sources.sh against a scratch downloads folder: one archive
 # missing (fetched), one corrupt (replaced), the rest present (left alone).
 # Needs network access; GMP (~2 MB) and libtasn1 (~1.7 MB) are downloaded.
 # Runs on macOS and Linux.
 #
-# Usage: tests/test-setup.sh EXISTING_DOWNLOADS_DIR
+# Usage: tests/test-fetch-sources-online.sh EXISTING_DOWNLOADS_DIR
 #   NO_SHA256SUM=1  hide sha256sum (as on macOS) to test the fallback
 set -eu
 PROJECT="$(cd "$(dirname "$0")/.." && pwd)"
-SRC="$(cd "${1:?usage: tests/test-setup.sh EXISTING_DOWNLOADS_DIR}" && pwd)"
-SAMBA="samba/samba-$(sed 's/-[0-9]*$//' "$PROJECT/VERSION").tar.gz"   # from VERSION
+SRC="$(cd "${1:?usage: tests/test-fetch-sources-online.sh EXISTING_DOWNLOADS_DIR}" && pwd)"
+SAMBA="$(sed -n 's|^[0-9a-f]*  \(samba/samba-.*\.tar\.gz\)$|\1|p' "$PROJECT/SOURCES")"
 T="$(mktemp -d)"; trap 'rm -rf "$T"' EXIT
 mkdir -p "$T/dl/netbsd-7.2" "$T/dl/samba" "$T/dl/deps"
 for f in netbsd-7.2/src.tgz netbsd-7.2/gnusrc.tgz netbsd-7.2/sharesrc.tgz netbsd-7.2/syssrc.tgz \
@@ -21,14 +21,14 @@ inode() { ls -i "$1" | awk '{print $1}'; }
 before="$(inode "$T/dl/$SAMBA")"
 
 if [ "${NO_SHA256SUM:-}" = 1 ]; then
-    # A PATH like macOS's: every tool setup.sh uses, but no sha256sum.
+    # A PATH like macOS's: every tool fetch-sources.sh uses, but no sha256sum.
     mkdir "$T/bin"
     for t in bash env curl sed cut dirname mkdir mv rm cat shasum openssl; do
         p="$(command -v "$t" 2>/dev/null)" && ln -s "$p" "$T/bin/$t"
     done
-    run() { PATH="$T/bin" DOWNLOADS="$T/dl" "$PROJECT/scripts/setup.sh"; }
+    run() { PATH="$T/bin" DOWNLOADS="$T/dl" "$PROJECT/scripts/fetch-sources.sh"; }
 else
-    run() { DOWNLOADS="$T/dl" "$PROJECT/scripts/setup.sh"; }
+    run() { DOWNLOADS="$T/dl" "$PROJECT/scripts/fetch-sources.sh"; }
 fi
 
 run

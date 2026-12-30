@@ -1,13 +1,16 @@
 #!/usr/bin/env bash
-# Step 1: build NetBSD 7.2's cross toolchain and target system (evbarm/earmv4)
-# on a case-sensitive local disk. NetBSD 7 is the oldest release that builds
+# Step 1: build NetBSD 7.2's cross toolchain, and its headers and libraries
+# for the target (evbarm/earmv4), on a case-sensitive local disk. NetBSD 7 is the oldest release that builds
 # ARM EABI, and its C library works on the AirPort's NetBSD 6 kernel with
 # TimeCapsuleSMB's Samba patches; NetBSD 10's did not (TimeCapsuleSMB DETAIL.md).
 #
 # Safe to rerun: build.sh -u continues where it
-# left off instead of starting again.
+# left off instead of starting again. A toolchain already built from the same
+# inputs (NetBSD's source sets in SOURCES and this script), recorded in
+# $BUILD/.netbsd-inputs, is not built again; the build workflow restores one
+# so from its cache.
 #
-# Usage: scripts/build-netbsd.sh
+# Usage: scripts/build-toolchain.sh
 #   BUILD=/path  build location (default: ~/airport-samba4-build); must be on a
 #                case-sensitive filesystem
 #   JOBS=n       parallel jobs (default: number of CPUs)
@@ -21,6 +24,13 @@ JOBS="${JOBS:-$(nproc 2>/dev/null || sysctl -n hw.ncpu)}"
 
 mkdir -p "$BUILD"
 
+inputs() { grep ' netbsd-7\.2/' "$PROJECT/SOURCES"; cat "$0"; }
+if [ -d "$BUILD/tools" ] && [ -d "$BUILD/destdir" ] &&
+   inputs | cmp -s - "$BUILD/.netbsd-inputs"; then
+    echo "* NetBSD 7.2 toolchain and system already built from these inputs"
+    exit 0
+fi
+
 # NetBSD's build output can contain names that differ only in case.
 touch "$BUILD/CaseTest"
 if [ -e "$BUILD/casetest" ]; then
@@ -31,6 +41,8 @@ fi
 rm -f "$BUILD/CaseTest"
 
 if [ ! -x "$BUILD/usr/src/build.sh" ]; then
+    bash "$PROJECT/scripts/fetch-sources.sh" \
+        netbsd-7.2/src.tgz netbsd-7.2/gnusrc.tgz netbsd-7.2/sharesrc.tgz netbsd-7.2/syssrc.tgz
     echo "* Unpacking NetBSD 7.2 sources into $BUILD"
     for set in src gnusrc sharesrc syssrc; do
         tar -xzf "$SETS/$set.tgz" -C "$BUILD"
@@ -82,7 +94,7 @@ magic_edit windows 'search/8192	[Version]' \
 # the source set so file(1)'s magic is rebuilt by this host's tools.
 find "$BUILD/usr/src/external/bsd/file/dist/magic" -type f -name '*.mgc' -delete 2>/dev/null || true
 cd "$BUILD/usr/src"
-./build.sh -U -u -N1 -j "$JOBS" \
+BUILD_SH=(./build.sh -U -u -N1 -j "$JOBS" \
     -m evbarm -a earmv4 \
     -O "$BUILD/obj" -T "$BUILD/tools" -D "$BUILD/destdir" \
     -V MKMAN=no -V MKDOC=no -V MKINFO=no -V MKHTML=no -V MKCATPAGES=no \
@@ -95,5 +107,35 @@ cd "$BUILD/usr/src"
     -V MKCTF=no -V MKDTRACE=no -V MKDTC=no -V MKFIRMWARE=no -V MKLVM=no \
     -V MKISCSI=no -V MKPERFUSE=no -V MKNPF=no -V MKPF=no -V MKIPFILTER=no \
     -V MKYP=no -V MKHESIOD=no -V MKSKEY=no -V MKUNBOUND=no -V MKPAM=no \
-    -V "CHECKFLIST_FLAGS=-m -e" -V NO_PTHREADS=1 \
-    tools distribution
+    -V "CHECKFLIST_FLAGS=-m -e" -V NO_PTHREADS=1)
+
+# Only what Samba is built with: the cross toolchain, then 7.2's headers and
+# libraries installed into destdir/, through the toolchain's own make
+# (nbmake-evbarm, which build.sh sets up with all the options above). Not
+# 7.2's programs (bin, sbin, usr.bin, ...), which a full "distribution"
+# would also build and smbd never uses.
+# The libraries: those smbd and build-libraries.sh link, those Samba's
+# configure finds (its "Checking for library" lines), and what they need.
+LIBRARIES="
+    lib/csu external/gpl3/gcc/lib/libgcc lib/libc lib/libm lib/libpthread
+    lib/libcrypt lib/libutil lib/libz lib/libresolv
+    external/bsd/elftoolchain/lib/libelf lib/libexecinfo
+    crypto/external/bsd/openssl/lib/libcrypto
+    lib/libbz2 external/public-domain/xz/lib external/bsd/libarchive/lib/libarchive
+    lib/libterminfo lib/libcurses lib/libform lib/libmenu"
+NBMAKE="$BUILD/tools/bin/nbmake-evbarm"
+echo "* NetBSD 7.2's tools ($(date +%H:%M:%S))"
+"${BUILD_SH[@]}" tools
+echo "* NetBSD 7.2's headers ($(date +%H:%M:%S))"
+# (No "obj" for the whole source tree: each library below makes its own
+# object folders, and the headers need none.)
+"$NBMAKE" -j "$JOBS" do-distrib-dirs includes
+for dir in $LIBRARIES; do
+    echo "* NetBSD 7.2's $dir ($(date +%H:%M:%S))"
+    "$NBMAKE" -C "$dir" -j "$JOBS" obj
+    "$NBMAKE" -C "$dir" -j "$JOBS" dependall
+    "$NBMAKE" -C "$dir" install
+done
+
+echo "* NetBSD 7.2's toolchain, headers and libraries: done ($(date +%H:%M:%S))"
+inputs > "$BUILD/.netbsd-inputs"   # what this toolchain was built from

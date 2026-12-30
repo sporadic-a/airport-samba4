@@ -6,3 +6,4 @@ downloads/
 
 # Python bytecode
 __pycache__/
+out/
