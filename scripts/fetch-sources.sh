@@ -29,6 +29,7 @@ ARCHIVES=(
     "deps/nettle-3.10.1.tar.gz     https://ftp.gnu.org/gnu/nettle/nettle-3.10.1.tar.gz"
     "deps/libtasn1-4.20.0.tar.gz   https://ftp.gnu.org/gnu/libtasn1/libtasn1-4.20.0.tar.gz"
     "deps/gnutls-3.8.5.tar.xz      https://www.gnupg.org/ftp/gcrypt/gnutls/v3.8/gnutls-3.8.5.tar.xz"
+    "deps/zlib-1.4.tar.gz          https://github.com/madler/zlib/releases/download/v1.4/zlib-1.4.tar.gz"
 )
 
 # expected PATH: its SHA-256 from SOURCES.
