@@ -1,6 +1,8 @@
-# Building smbd on Linux instead of in the NetBSD 10 VM: findings and handover
+# Building smbd on Linux: the fixes, and how they were found
 
-Written for an engineer or LLM who continues this work with no other context.
+The build ran in NetBSD 10 VMs before. These are the findings that let it
+move to a Linux container (`Dockerfile`, which `scripts/build.sh` and the
+build workflow use).
 
 ## Result
 
@@ -20,10 +22,10 @@ sections, with the same sizes, in the same order. The Linux build passes
 
 ## Background
 
-The target is an Apple AirPort: ARM, on an old NetBSD 6 kernel. The repo's
-`scripts/build.sh` boots NetBSD 10 VMs under QEMU, builds NetBSD 7.2's
-toolchain in one, and cross-compiles Samba with it. The question was whether a
-Linux machine can replace the VMs with no change to the output.
+The target is an Apple AirPort: ARM, on an old NetBSD 6 kernel. The build
+used to boot NetBSD 10 VMs under QEMU, build NetBSD 7.2's toolchain in one,
+and cross-compile Samba with it. The question was whether a Linux machine can
+replace the VMs with no change to the output.
 
 The same three scripts do the work in both cases, in this order:
 `scripts/build-toolchain.sh`, `scripts/build-libraries.sh`,
@@ -69,17 +71,16 @@ except for the paths and versions of build programs.
 | `compare.sh BUILT REFERENCE` | says IDENTICAL or DIFFERENT |
 | `test.sh` | tests what does not need Docker, in seconds |
 
-## How to repeat it
+## How to build
 
-In the repo's root folder, with Docker (BuildKit, its default builder):
+In the repo's root folder, with Docker:
 
 ```sh
-docker build --progress=plain -f linux-build/Dockerfile --output out/linux .
+scripts/build.sh out
 ```
 
-It downloads the sources, applies the fixes above, and builds in
-`/root/airport-samba4-build`, the VM's path, so no mapping should be needed.
-It brings back, in `out/linux/`:
+It builds in `/root/airport-samba4-build`, the VMs' path, so no mapping is
+needed. It brings back, in `out/`:
 
 - `comparison.txt`: IDENTICAL or DIFFERENT, for each `smbd` in `dist/`. A
   difference does not fail the build;
@@ -88,20 +89,6 @@ It brings back, in `out/linux/`:
 
 Docker keeps each stage (packages, toolchain, libraries, Samba), so a change
 to Samba's build script does not build the toolchain again.
-
-**Docker itself has not run this Dockerfile.** Its `COPY` and `RUN` steps were
-run by a script on Ubuntu 24.04, from an empty folder, with only the commands,
-headers and libraries of the listed packages. That found three missing pieces
-(`zlib1g-dev`, `flex` and a `cc` link), added since; after each fix the run
-continued from the step that had failed. It gave the reference `smbd`, with
-the build path mapped. That run, like the earlier builds, had no root access,
-so it built in a folder of 26 characters, like the VM's path. To compare
-such a build:
-
-```sh
-LC_ALL=C sed 's#/home/user1/airport-build1#/root/airport-samba4-build#g' \
-    smbd.stripped | cmp - dist/smbd-4.25.4-1
-```
 
 ## Times
 
@@ -118,28 +105,27 @@ at the same time, so treat these as rough.
 
 ## What is proven, and what is not
 
-Proven, on Ubuntu 24.04, aarch64:
+Proven:
 
-- the mapped `smbd` equals the reference byte for byte;
-- the toolchain, the four libraries and Samba all build on Linux.
+- on Ubuntu 24.04, aarch64, outside a container: the mapped `smbd` equals
+  the reference byte for byte;
+- with this Dockerfile, in Docker (Colima, aarch64, Docker's old builder),
+  in `/root/airport-samba4-build`: `smbd` is IDENTICAL to
+  `dist/smbd-4.25.4-1`, with no mapping.
 
 Not proven:
 
-- a build in `/root/airport-samba4-build`, which should match with no mapping;
-- an x86-64 Linux host (fix 2 should not be needed there);
-- the Dockerfile in Docker: the base image, the `apt-get` step, the stages and
-  `--output`. An early try under `proot`, a container stand-in, failed in
-  a configure script that worked outside it;
-- the Linux-built file on an AirPort. It was not installed on one.
+- an x86-64 Linux host (fix 2 should not be needed there): the build
+  workflow's first run shows it;
+- the Linux-built file on an AirPort. It is the same file as
+  `dist/smbd-4.25.4-1`.
 
 ## Next steps
 
-1. Run the Dockerfile and expect `IDENTICAL` with no mapping.
-2. Repeat on x86-64.
-3. If Linux is to replace the VMs, decide how `scripts/` should name the host
-   compiler, so that `/usr/pkg/gcc7` is not needed.
+1. Decide how `scripts/` should name the host compiler, so that
+   `/usr/pkg/gcc7` is not needed.
 
 If a build differs, compare the link maps first
-(`$BUILD/samba-work/smbd.map` against the VM build's `out/logs/smbd.map`):
+(`$BUILD/samba-work/smbd.map` against a known-good build's `out/logs/smbd.map`):
 that led straight to fix 4. Then look for host checks in Samba's `wscript`
 files: `sys.platform` and `os.path.exists("/...")`.

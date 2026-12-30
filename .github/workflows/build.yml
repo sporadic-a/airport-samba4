@@ -64,7 +64,6 @@ jobs:
           bash tests/test-version.sh
           bash tests/test-install.sh
           bash tests/test-build.sh
-          bash tests/test-cloud-metadata.sh
           bash tests/test-build-toolchain.sh
           bash tests/test-fetch-sources.sh
           bash tests/test-smbd-checks.sh

@@ -47,26 +47,27 @@ delete the folder to turn it off again.
 
 ## Rebuilding samba4 binary
 
-Samba's cross build runs some of its tools with the build machine's compiler
-against the target's headers, so the build runs in a **NetBSD 10 virtual
-machine**, started fresh for each build from NetBSD's own official image.
-Inside it, the build first cross-compiles NetBSD **7.2**'s toolchain and
-system libraries (the AirPort's NetBSD 6(ish) kernel will run NetBSD 7's ARM
-binaries), then the libraries Samba needs, then `smbd`. GitHub runs the same
-command for releases (see "Releases" below); build it yourself to test a
-change before you commit it.
+The build runs in a **Linux container** (Ubuntu 24.04, from
+`linux-build/Dockerfile`). In it, the build first cross-compiles NetBSD
+**7.2**'s toolchain and system libraries (the AirPort's NetBSD 6(ish) kernel
+will run NetBSD 7's ARM binaries), then the libraries Samba needs, then
+`smbd`. GitHub runs the same Dockerfile for releases (see "Releases" below);
+build it yourself to test a change before you commit it.
+
+Samba's cross build runs some of its tools on the build machine, against the
+target's headers and configure results. On Linux, a few of those leak the
+build machine into the result; `linux-build/` corrects them (its README
+explains each), and the result is the same `smbd`, byte for byte, as the
+NetBSD-hosted build that made `dist/smbd-4.25.4-1`.
 
 ### 0. What you need
 
-- A Mac or Linux computer with `bash`, `curl`, `git`, `ssh` and `python3`.
-- QEMU: `brew install qemu` on a Mac; on Debian/Ubuntu, `qemu-system-arm
-  qemu-efi-aarch64 qemu-utils` on an ARM computer, `qemu-system-x86
-  qemu-utils` on a PC. The VM uses your computer's own CPU type with hardware
-  acceleration (HVF on macOS, KVM on Linux). The CPU type does not change
-  the result: builds on Apple Silicon (arm64) and on GitHub's x86 runners
-  (amd64) have given the same `smbd`, byte for byte.
-- Internet access: the build downloads NetBSD's image, its packages and the
-  source archives.
+- A Mac or Linux computer with `bash`, `git` and Docker (Docker Desktop,
+  Colima, OrbStack, or Docker Engine on Linux). Docker's old builder works;
+  BuildKit is not needed. The CPU type does not change the result: Apple
+  Silicon (arm64) gives the same `smbd` as `dist/`.
+- Internet access: the build downloads Ubuntu's packages and the source
+  archives.
 
 ### 1. Build
 
@@ -74,44 +75,29 @@ change before you commit it.
 scripts/build.sh out
 ```
 
-This builds in two NetBSD VMs, under QEMU, each booted fresh and thrown away
-afterwards, and brings back `out/smbd` and the build logs in `out/logs/`:
+This builds the Dockerfile's stages, then brings back `out/smbd`,
+`out/comparison.txt` (IDENTICAL or DIFFERENT, for each `smbd` in `dist/`)
+and the build logs in `out/logs/`. Docker keeps each stage, so a second
+build starts at the first stage whose files changed:
 
-1. **VM 1, only when needed,** makes the *build image*: it boots NetBSD's
-   official image for your computer's CPU (fetched once and checked against
-   its SHA-512), installs the build's packages, builds NetBSD 7.2's toolchain
-   and the libraries, and saves its disk as
-   `~/.cache/airport-samba4/build-image-<key>.qcow2` (about 900 MB). The key
-   is a hash of everything that goes into the image, so VM 1 runs again only
-   when one of those changes. On Apple Silicon this takes about 20 minutes.
-2. **VM 2, every build,** boots the build image and builds Samba on a copy
-   of this directory: about 5 minutes.
+1. **packages:** Ubuntu's packages for the build;
+2. **toolchain:** `scripts/build-toolchain.sh`, NetBSD 7.2's cross toolchain
+   and system libraries (evbarm/earmv4), from NetBSD 7.2's source sets
+   (about 330 MB);
+3. **libraries:** `scripts/build-libraries.sh`, GMP, nettle, libtasn1 and
+   GnuTLS as static ARM libraries;
+4. **samba:** `scripts/build-samba.sh`, Samba's `smbd`, fully static, with
+   TimeCapsuleSMB's 63 patches and overlay, its configure options
+   and its configure answers recorded on a real device
+   (`patches/timecapsulesmb/samba-cross-answers-netbsd7.txt`);
+5. **compare:** the unit tests, and the comparison with `dist/`.
 
-`vm/README.md` explains how the VMs run unattended.
+Each build step downloads the source archives it needs
+(`scripts/fetch-sources.sh`, accepting each only if its SHA-256 matches
+`SOURCES`), and logs its output, its status lines shown as it goes.
 
 Install the result on a test AirPort with
 `scripts/install.sh AIRPORT_ADDRESS out/smbd`.
-
-What runs inside NetBSD, each step logged, its status lines shown as it
-goes. Each build step downloads the source archives it needs
-(`scripts/fetch-sources.sh`, accepting each only if its SHA-256 matches
-`SOURCES`):
-
-- **VM 1,** `scripts/prepare-in-netbsd.sh`, with everything it throws away
-  (sources, object files, downloads) on a scratch disk, so the saved image
-  holds only what was installed:
-  1. installs the packages the build uses from pkgsrc, listed with their
-     reasons in `scripts/build-packages.txt`;
-  2. `scripts/build-toolchain.sh`: NetBSD 7.2's cross toolchain and system
-     libraries (evbarm/earmv4), from NetBSD 7.2's source sets (about 330 MB);
-  3. `scripts/build-libraries.sh`: GMP, nettle, libtasn1 and GnuTLS as static
-     ARM libraries.
-- **VM 2,** `scripts/build-in-netbsd.sh`:
-  1. `scripts/build-samba.sh`: Samba's `smbd`, fully static, with
-     TimeCapsuleSMB's 63 patches and overlay, its configure options
-     and its configure answers recorded on a real device
-     (`patches/timecapsulesmb/samba-cross-answers-netbsd7.txt`);
-  2. runs the unit tests.
 
 ### 2. Tests
 
@@ -125,17 +111,14 @@ goes. Each build step downloads the source archives it needs
   thread-local storage, built from the Samba version `SOURCES` names, and
   within the 10 MiB that fit the AirPort's RAM disk. `scripts/build.sh` runs it at the end of a build, and the workflow
   runs it as its `test-smbd` job.
-- **After the build:** `build-in-netbsd.sh` runs the unit tests in the VM
+- **After the build:** the Dockerfile's last stage runs the unit tests
   (`python3 -m unittest discover -s tests`; they need the toolchain's
   `nbmakefs`, so on another computer they are skipped).
-- **For script development, without an AirPort or a VM** (seconds; the
+- **For script development, without an AirPort or Docker** (seconds; the
   workflow runs these on every pull request): `tests/test-install.sh`,
-  `test-version.sh`, `test-build.sh` (the two VMs, with stand-ins),
+  `test-version.sh`, `test-build.sh` (with a stand-in for Docker),
   `test-build-toolchain.sh`, `test-fetch-sources.sh`,
-  `test-cloud-metadata.sh` and `test-smbd-checks.sh`.
-- **In a real VM** (a few minutes each): `tests/test-netbsd-vm.sh` starts
-  NetBSD, runs commands in it and stops it; `test-build-image-in-netbsd.sh`
-  checks the scratch disk and a saved, rebooted disk.
+  `test-smbd-checks.sh` and `linux-build/test.sh`.
 - **With the source archives here** (`scripts/fetch-sources.sh` fetches them; needs
   network): `bash tests/test-fetch-sources-online.sh downloads` checks that `fetch-sources.sh`
   fetches a missing archive, replaces a corrupt one and keeps good ones.
@@ -151,9 +134,9 @@ GitHub builds, tests and releases `smbd` by itself
 (`.github/workflows/build.yml`). Work on a branch in this repo and open a
 pull request to `main`:
 
-- **Every pull request** runs the script tests (seconds, no VM).
+- **Every pull request** runs the script tests (seconds).
 - **A pull request that changes what goes into `smbd`** (`SOURCES`, the
-  patches, the build scripts) also builds it with `scripts/build.sh`, tests
+  patches, the build scripts) also builds it with `linux-build/Dockerfile`, tests
   the result, and attests that the workflow built it. Check a downloaded file
   with `gh attestation verify FILE --repo sporadic-a/airport-samba4`.
 - **Merging a change to `SOURCES`** releases the pull request's tested `smbd`
@@ -166,12 +149,10 @@ release's. To release a change that is not in `SOURCES` (a patch, a build
 script), or to retry a failed run, run the workflow by hand from the Actions
 tab: it releases the next build number. Pull requests from forks are ignored.
 
-To save time, the build image (VM 1's work: the packages, NetBSD 7.2's
-toolchain and the libraries) is kept on the pre-release `build-images`, which
-is storage, not a release, and later builds only build Samba. Only a run on
-`main` stores one, and a build uses a stored image only if GitHub's
-attestation shows this workflow made it on `main`, so a pull request can
-never supply one.
+To save time, GitHub's Actions cache keeps the Dockerfile's stages, so
+later builds only build what changed (usually only Samba). A run on `main`
+uses only caches made on `main`; a pull request's own caches are kept for its
+branch only.
 
 ### Updating a version
 
@@ -223,9 +204,9 @@ Apple's way, with Apple's SMB server swapped out:
 - **"With accounts" disk sharing (a user name and password per account) is
   not implemented.** In that mode Samba falls back to the device password and
   ignores the accounts.
-- **The build runs as root inside the NetBSD VM** (needed for installing
-  packages, not for building). The VM is meant to be a dedicated build
-  machine.
+- **The build runs as root inside its container** (needed for installing
+  packages, and for the build folder `/root/airport-samba4-build`, whose path
+  `smbd` contains).
 
 ## Credits
 
