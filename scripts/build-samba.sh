@@ -182,6 +182,10 @@ grep -qE '^OUTPUT\(.*source3/smbd/smbd([[:space:]]|\))' "$MAP_FILE" ||
 if grep -qF libpthread.a "$MAP_FILE"; then
     echo "error: smbd links libpthread.a" >&2; exit 1
 fi
+# zlib must be build-libraries.sh's, not NetBSD 7.2's old one in the sysroot.
+if grep -qF "$SYSROOT/usr/lib/libz.a(" "$MAP_FILE" || ! grep -qF "$DEPS/lib/libz.a(" "$MAP_FILE"; then
+    echo "error: smbd does not link zlib from $DEPS" >&2; exit 1
+fi
 verify_data_faultahead "$SMBD" tc_disable_data_faultahead
 symbols="$("$TRIPLE-nm" "$SMBD")"
 for name in openat fstatat mkdirat unlinkat readlinkat renameat linkat symlinkat \

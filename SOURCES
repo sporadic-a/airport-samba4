@@ -23,3 +23,9 @@ a3c2b80201b89e68616f4ad30bc66aee4927c3ce50e33929ca819d5c43538898  deps/gmp-6.3.0
 b0fcdd7fc0cdea6e80dcf1dd85ba794af0d5b4a57e26397eee3bc193272d9132  deps/nettle-3.10.1.tar.gz
 92e0e3bd4c02d4aeee76036b2ddd83f0c732ba4cda5cb71d583272b23587a76c  deps/libtasn1-4.20.0.tar.gz
 66269a2cfe0e1c2dabec87bdbbd8ab656f396edd9a40dd006978e003cfa52bfc  deps/gnutls-3.8.5.tar.xz
+
+# zlib 1.4, in place of NetBSD 7.2's zlib 1.2.3, for its security fixes:
+# https://github.com/madler/zlib/releases/tag/v1.4 (the same file as
+# zlib.net's, with zlib.net's published SHA-256; its GPG signature was not
+# checked).
+02dd159783677a749c04adbdd02b55b8a2bcc7e054f51b76b549199a916ad584  deps/zlib-1.4.tar.gz

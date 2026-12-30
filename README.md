@@ -84,8 +84,8 @@ build starts at the first stage whose files changed:
 2. **toolchain:** `scripts/build-toolchain.sh`, NetBSD 7.2's cross toolchain
    and system libraries (evbarm/earmv4), from NetBSD 7.2's source sets
    (about 330 MB);
-3. **libraries:** `scripts/build-libraries.sh`, GMP, nettle, libtasn1 and
-   GnuTLS as static ARM libraries;
+3. **libraries:** `scripts/build-libraries.sh`, zlib, GMP, nettle, libtasn1
+   and GnuTLS as static ARM libraries;
 4. **samba:** `scripts/build-samba.sh`, Samba's `smbd`, fully static, with
    TimeCapsuleSMB's 63 patches and overlay, its configure options
    and its configure answers recorded on a real device

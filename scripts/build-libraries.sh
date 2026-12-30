@@ -3,7 +3,9 @@
 # the AirPort: GMP -> nettle -> libtasn1 -> GnuTLS, at the versions and with
 # the options TimeCapsuleSMB uses (its build/_samba4x.sh): no threads (GnuTLS
 # patched, patches/timecapsulesmb/gnutls), nettle's ARMv6 assembly, GMP's C
-# code. Needs step 1 (scripts/build-toolchain.sh).
+# code. Also zlib 1.4, in place of NetBSD 7.2's zlib 1.2.3 (its known security
+# holes are fixed in 1.2.9, 1.2.12 and later). Needs step 1
+# (scripts/build-toolchain.sh).
 #
 # Usage: scripts/build-libraries.sh
 #   BUILD=/path  build location (default: ~/airport-samba4-build)
@@ -61,6 +63,14 @@ build() {
     make install
 }
 
+# zlib's own configure takes no --host: CHOST names the target, so that it
+# does not look at the build machine's system.
+echo "* zlib: building"
+unpack zlib zlib-1.4.tar.gz
+CHOST="$HOST_ALIAS" ./configure --prefix="$PREFIX" --static
+make -j "$JOBS" libz.a
+make install
+
 build gmp gmp-6.3.0.tar.xz \
     --disable-assembly
 
@@ -105,7 +115,6 @@ make install
 # Requires.private and Libs.private into Requires and Libs.
 echo "* pkg-config files: flattening for static linking"
 for pc in "$PREFIX"/lib/pkgconfig/*.pc; do
-    [ "$(basename "$pc")" = zlib.pc ] && continue
     python3 - "$pc" <<'EOF'
 import sys
 p = sys.argv[1]
@@ -123,14 +132,6 @@ if reqs:
 open(p, "w").write("\n".join(out) + "\n")
 EOF
 done
-# zlib comes from NetBSD's own libraries in the sysroot (NetBSD 7.2: 1.2.3).
-cat > "$PREFIX/lib/pkgconfig/zlib.pc" <<'EOF'
-Name: zlib
-Description: zlib from the NetBSD sysroot
-Version: 1.2.3
-Libs: -lz
-Cflags:
-EOF
 
 # Prove the libraries link into a program.
 echo "* checking: linking a test program against GnuTLS"
